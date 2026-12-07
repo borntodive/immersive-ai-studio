@@ -40,6 +40,9 @@ jobs:
         run: pytest -q -k "real_blender" -rs
         env:
           IAS_ARTIFACTS: ${{ github.workspace }}/blender-frames
+      - name: Contact sheet (base64 JPEG in the log, for remote review)
+        if: always()
+        run: python tools/contact_sheet.py blender-frames blender-frames/contact.jpg && echo "CONTACT_B64_BEGIN" && base64 -w0 blender-frames/contact.jpg && echo && echo "CONTACT_B64_END"
       - name: Upload Blender frames
         if: always()
         uses: actions/upload-artifact@v4
