@@ -248,10 +248,16 @@ def make_world(sky):
         color = ramp.outputs["Color"]
     if sky["type"] == "starfield" and color is not None:
         vor = nodes.new("ShaderNodeTexVoronoi")
-        vor.inputs["Scale"].default_value = 600.0
+        vor.inputs["Scale"].default_value = 300.0
         links.new(tc.outputs["Generated"], vor.inputs["Vector"])
-        star = _math(nodes, links, "LESS_THAN", vor.outputs["Distance"], vb=0.04 + 60 * sky["star_density"])
-        bright = _math(nodes, links, "MULTIPLY", star, vb=3.0)
+        # a star covers ~pi*r^2 of its Voronoi cell: radius chosen so coverage ~= star_density
+        radius = math.sqrt(max(sky["star_density"], 1e-6) / math.pi)
+        star = _math(nodes, links, "LESS_THAN", vor.outputs["Distance"], vb=radius)
+        mag = nodes.new("ShaderNodeTexNoise")  # per-star brightness variation
+        mag.inputs["Scale"].default_value = 900.0
+        links.new(tc.outputs["Generated"], mag.inputs["Vector"])
+        bright = _math(nodes, links, "MULTIPLY", star, _math(nodes, links, "POWER", mag.outputs["Fac"], vb=3.0))
+        bright = _math(nodes, links, "MULTIPLY", bright, vb=12.0)
         add = nodes.new("ShaderNodeMix")
         add.data_type = "RGBA"
         add.blend_type = "ADD"
