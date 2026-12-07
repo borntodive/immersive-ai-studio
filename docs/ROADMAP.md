@@ -37,7 +37,7 @@ Ogni voce a pagamento richiede autorizzazione esplicita e rientra nel cap di 100
 | Capability | P0 | P1 | P2 |
 |---|---|---|---|
 | Preview ray-caster | ✅ tutte le proiezioni | ✅ AA (supersampling), ombre morbide | |
-| Blender | generazione script bpy | render Cycles su GPU on-demand | baking per runtime |
+| Blender | generazione script bpy | ✅ backend Cycles reale (materiali procedurali, cielo, pano/stereo/ODS, motion blur, AgX) + ✅ GPU RunPod serverless | baking per runtime |
 | Unreal | contratto | | Movie Render Queue via USD |
 | Stereo | ✅ stereo + ODS | controllo convergenza | |
 | Compositing, AI enhancement, upscaling, interpolazione | – | upscaling/interpolazione locali | enhancement AI |
@@ -58,7 +58,7 @@ Ogni voce a pagamento richiede autorizzazione esplicita e rientra nel cap di 100
 | Capability | P0 | P1 | P2 |
 |---|---|---|---|
 | Local-capable | ✅ | | |
-| Cloud | contratti (store, worker, compute) | worker su GPU on-demand con spegnimento automatico | autoscaling |
+| Cloud | contratti (store, worker, compute) | ✅ RunPod serverless (scale-to-zero) con stima/commit costi; storage S3 per 4K+ | autoscaling |
 | Costi | ✅ cap mensile, budget, paid off | dashboard costi, alert al 80 % | previsione |
 | Sicurezza | credenziali da env, path safe, plugin allowlist | secret manager, firma plugin | sandbox plugin |
 | CI | ✅ pytest + schema | test visivi golden | |

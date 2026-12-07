@@ -2,15 +2,12 @@ from __future__ import annotations
 
 import pytest
 
-from immersive_studio.core.brief import load_brief
 from immersive_studio.core.costs import BudgetExceeded, CostGuard, CostPolicy, PaidProviderNotAuthorized
-from immersive_studio.core.pipeline import Pipeline
 from immersive_studio.core.store import Store
 from immersive_studio.providers.base import Capability, ProviderRequest
 from immersive_studio.providers.hub import CallContext, ProviderHub
 from immersive_studio.providers.local import CloudVideoStub
 
-from conftest import FOREST, make_config
 
 
 def _guard(tmp_path, **kw):
@@ -54,9 +51,3 @@ def test_released_reservations_do_not_count(tmp_path):
     assert g.spent_month() == 40
     g.release(rid)
     assert g.spent_month() == 0
-
-
-def test_cloud_gpu_render_requires_authorisation(tmp_path):
-    pipe = Pipeline(make_config(tmp_path, deliveries=["flat_2d"], compute="cloud_gpu", compute_rate_eur_h=1.2))
-    with pytest.raises(PaidProviderNotAuthorized):
-        pipe.run(load_brief(FOREST))

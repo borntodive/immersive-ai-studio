@@ -35,3 +35,7 @@ Ogni criterio è verificato da test automatici (`pytest -q`, eseguiti anche in C
 |---|---|---|
 | P1-1 | I video VR180/VR360 sono riconosciuti come VR (Spherical Video V2: `st3d` + `sv3d`) da ffprobe e dai player compatibili (Meta Quest, YouTube, VLC) | `test_vr_delivery.py::test_inject_*`, `::test_pipeline_vr_exports_are_tagged` (moov all'inizio e alla fine, iniezione idempotente, file ancora decodificabile) |
 | P1-2 | Anteprime con anti-aliasing deterministico | `test_vr_delivery.py::test_supersampling_antialiases_edges` |
+| P1-3 | Profili `preview` / `draft` / `cinematic`; `cinematic` solo su produzione approvata | `test_gpu_backends.py::test_cinematic_requires_approval` |
+| P1-4 | Render reale Blender Cycles dalla stessa USS (perspective, VR360 stereo ODS, fulldome) per entrambe le produzioni | `test_gpu_backends.py::test_real_blender_render` (job CI `blender`, frame caricati come artifact) |
+| P1-5 | GPU on-demand RunPod: nessuna chiamata senza autorizzazione, stima prenotata, costo reale registrato, ripresa senza ripagare | `test_gpu_backends.py::test_paid_gpu_denied_without_authorisation_and_nothing_is_called`, `::test_gpu_pipeline_end_to_end_with_budget`, `::test_gpu_spend_respects_production_budget` |
+| P1-6 | Robustezza RunPod: chunking, errori, timeout con cancel | `test_gpu_backends.py::test_runpod_*` |

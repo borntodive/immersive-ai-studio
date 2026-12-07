@@ -19,10 +19,10 @@ log = logging.getLogger(__name__)
 
 
 class Worker:
-    def __init__(self, store: Store, name: str | None = None):
+    def __init__(self, store: Store, name: str | None = None, render_backends: dict | None = None):
         self.store = store
         self.name = name or f"{socket.gethostname()}:{os.getpid()}"
-        self.backends = backends()
+        self.backends = render_backends or backends()
 
     def run_once(self) -> bool:
         job = self.store.claim_job(self.name, kinds=["render"])
@@ -38,7 +38,7 @@ class Worker:
                 raise RuntimeError(f"backend {be.id} not available on worker {self.name}")
             res = be.render_frames(spec, projection=p["projection"], eyes=tuple(p["eyes"]), width=p["width"],
                                    height=p["height"], frames=p["frames"], out_dir=Path(p["out_dir"]),
-                                   supersample=int(p.get("supersample", 1)))
+                                   supersample=int(p.get("supersample", 1)), quality=p.get("quality"))
             self.store.finish_job(job["id"], result=res)
         except Exception as exc:  # recorded, retried up to max_attempts
             log.exception("job %s failed", job["id"])
