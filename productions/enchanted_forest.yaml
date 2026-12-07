@@ -1,0 +1,64 @@
+# Proof of concept #2 - non-scientific fiction (Generic plugin only, no Astronomy)
+id: enchanted-forest
+name: "Enchanted Forest"
+project: poc
+type: {id: short_animation, name: Animated short, requires_factual_sources: false}
+mode: hybrid
+plugins: [generic]
+language: it
+voices: {narrator: narrator-it-02, lumo: lumo-voice}
+budget_eur: 2
+fps: 24
+deliveries: [flat_2d, vr180, interactive]
+style: {look: "storybook, dusk, bioluminescent", palette: ["#1b2a4a", "#d98c5f", "#7fd1ff"], seed: 7}
+music: {mood: mystic, gain: 0.6}
+environments:
+  - id: env-forest
+    continuity_id: whispering-forest
+    template: generic.forest_clearing
+    params: {tree_count: 14, clearing_radius: 3.8, radius: 9, sky: dusk, mushrooms: 7}
+characters:
+  - id: lumo
+    name: Lumo
+    continuity_id: char-lumo
+    template: generic.sprite_character
+    voice_id: lumo-voice
+    appearance: {body: "#8a5cc2", head: "#f2d3b3", hat: "#3a2a6b", eyes: "#fff6c0", lantern: "#ffcf66", height: 0.9}
+    params: {start: [-2.6, 0, -1.6]}
+props:
+  - id: fireflies
+    continuity_id: fireflies-swarm
+    template: generic.fireflies
+    params: {count: 12, radius: 3.0}
+scenes:
+  - id: sc01-arrival
+    name: Arrival
+    environment: env-forest
+    characters: [lumo]
+    props: [fireflies]
+    duration_s: 7
+    animations:
+      - {target: lumo, generator: generic.walk_path, params: {points: [[-2.6, -1.6], [-1.2, -0.6], [0, 0]]}}
+    narration:
+      - text: "Al calar della sera, la foresta sussurra."
+      - text: "Lumo segue la luce della sua lanterna."
+    dialogue:
+      - {character: lumo, text: "C'e qualcuno?", start_s: 5.2}
+    shots:
+      - description: wide establishing
+        camera: {type: dolly, from: [0, 2.6, 6.0], to: [0, 2.0, 4.6], target: [0, 0.8, 0], fov_deg: 55}
+      - description: follow Lumo
+        camera: {type: follow, subject: lumo, offset: [0.6, 1.0, 2.4], look_offset: [0, 0.5, 0]}
+  - id: sc02-glade
+    name: The glade
+    environment: env-forest
+    characters: [lumo]
+    props: [fireflies]
+    duration_s: 6
+    animations:
+      - {target: lumo, generator: generic.walk_path, params: {points: [[0, 0], [1.2, 0.8]]}}
+    narration:
+      - text: "Le lucciole lo guidano verso il cuore della radura."
+    shots:
+      - description: orbit around Lumo
+        camera: {type: orbit, subject: lumo, distance_factor: 3.2, azimuth_deg: [10, 70], elevation_deg: [18, 12], look_offset: [0, 0.5, 0], fov_deg: 50}

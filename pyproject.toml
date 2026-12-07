@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "immersive-ai-studio"
+version = "0.1.0"
+description = "Universal, modular platform for AI-assisted immersive audiovisual production (P0 foundations)."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Proprietary" }
+dependencies = [
+  "pydantic>=2.6",
+  "numpy>=1.26",
+  "pillow>=10",
+  "pyyaml>=6",
+  "jsonschema>=4.20",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "mypy>=1.8"]
+
+[project.scripts]
+ias = "immersive_studio.cli:main"
+
+# Domain plugins are discovered through this entry-point group.
+# The Core never imports plugin packages directly.
+[project.entry-points."immersive_studio.plugins"]
+generic = "ias_plugins.generic:plugin"
+astronomy = "ias_plugins.astronomy:plugin"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"*" = ["*.json", "*.yaml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

@@ -1,0 +1,47 @@
+# Proof of concept #1 - scientific documentary (Astronomy plugin)
+id: saturn-lotr
+name: "Saturn - The Lord of the Rings"
+project: poc
+type: {id: documentary, name: Scientific documentary, requires_factual_sources: true}
+mode: hybrid
+plugins: [astronomy]
+language: it
+voices: {narrator: narrator-it-01}
+budget_eur: 5
+fps: 24
+deliveries: [flat_2d, stereo_3d, vr360, fulldome, interactive]
+style: {look: "photoreal, deep space, warm sunlight", palette: ["#000000", "#c9b48a", "#fff4e0"], seed: 42}
+music: {mood: epic, gain: 0.5}
+environments:
+  - id: env-saturn
+    continuity_id: saturn-system
+    template: astronomy.planetary_system
+    params: {body: saturn, include_rings: true, moons: [mimas, enceladus], sun_azimuth_deg: -70, sun_elevation_deg: 8}
+scenes:
+  - id: sc01-approach
+    name: Approach
+    environment: env-saturn
+    duration_s: 8
+    narration:
+      - text: "Saturno, il signore degli anelli."
+      - text: "Il suo raggio equatoriale misura circa 60268 chilometri."
+        claims: [saturn.equatorial_radius]
+    shots:
+      - description: establishing orbit, high above the ring plane
+        weight: 2
+        camera: {type: orbit, subject: env-saturn/saturn/rings, distance_factor: 3.4, azimuth_deg: [-50, -20], elevation_deg: [32, 24], fov_deg: 40}
+      - description: closer, sun-lit side
+        weight: 1
+        camera: {type: orbit, subject: env-saturn/saturn/rings, distance_factor: 2.4, azimuth_deg: [-10, 5], elevation_deg: [18, 15]}
+  - id: sc02-rings
+    name: The rings
+    environment: env-saturn
+    duration_s: 8
+    narration:
+      - text: "La divisione di Cassini separa l'anello A dall'anello B."
+        claims: [saturn.cassini_division]
+      - text: "Gli anelli principali si estendono fino a 136775 chilometri dal centro."
+        claims: [saturn.main_rings_extent]
+    shots:
+      - description: grazing the ring plane
+        camera: {type: orbit, subject: env-saturn/saturn/rings, distance_factor: 1.7, azimuth_deg: [20, 55], elevation_deg: [9, 5], fov_deg: 45}

@@ -1,0 +1,236 @@
+"""Free, local, deterministic providers used in P0.
+
+They make the full pipeline runnable offline at zero cost. Outputs that are
+stand-ins for real AI generation are flagged ``placeholder=True`` so QA reports
+them honestly.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import subprocess
+import urllib.request
+import wave
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from .base import Capability, ProviderRequest, ProviderResult
+
+WORDS_PER_SECOND = 2.6
+
+
+def _rng(seed: int, *salt: str) -> np.random.Generator:
+    h = hashlib.sha256((str(seed) + "|".join(salt)).encode()).digest()
+    return np.random.default_rng(int.from_bytes(h[:8], "little"))
+
+
+def write_wav(path: Path, samples: np.ndarray, rate: int = 48000) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = np.clip(samples, -1, 1)
+    if data.ndim == 1:
+        data = data[:, None]
+    pcm = (data * 32767).astype("<i2")
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(pcm.shape[1])
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(pcm.tobytes())
+    return path
+
+
+class _Local:
+    paid = False
+    local = True
+
+    def available(self) -> bool:
+        return True
+
+    def estimate_eur(self, req: ProviderRequest) -> float:
+        return 0.0
+
+
+# --------------------------------------------------------------------------- LLM
+class TemplateLLM(_Local):
+    """Deterministic screenwriter: turns a structured brief into a screenplay.
+
+    Stands in for a real LLM in P0 (no API key, no cost). Same JSON contract as
+    real LLM providers so they are drop-in replacements.
+    """
+    id = "local.template_llm"
+    capability = Capability.LLM
+
+    def run(self, req: ProviderRequest) -> ProviderResult:
+        task = req.params.get("task")
+        if task != "screenplay":
+            raise ValueError(f"TemplateLLM does not support task {task!r}")
+        scene = req.params["scene"]
+        rules = req.params.get("narrative_rules", [])
+        lines = []
+        t = 0.5
+        for text in scene.get("narration", []):
+            dur = max(1.0, len(text.split()) / WORDS_PER_SECOND)
+            lines.append({"text": text.strip(), "start_s": round(t, 2), "duration_s": round(dur, 2)})
+            t += dur + 0.4
+        narration_end = t
+        duration = max(float(scene.get("duration_s", 6.0)), narration_end)
+        beats = scene.get("shots") or [{"description": scene.get("description", ""), "weight": 1}]
+        total_w = sum(b.get("weight", 1) for b in beats)
+        shots, acc = [], 0.0
+        for i, b in enumerate(beats):
+            d = duration * b.get("weight", 1) / total_w
+            shots.append({"id": f"{scene['id']}-sh{i + 1:02d}", "description": b.get("description", ""),
+                          "duration_s": round(d, 3), "camera": b.get("camera", {})})
+            acc += d
+        return ProviderResult(data={"duration_s": round(duration, 3), "narration": lines,
+                                    "shots": shots, "rules_applied": rules}, placeholder=False)
+
+
+class OllamaLLM(_Local):
+    """Optional local LLM via an Ollama server (free, self-hosted). Unused if not running."""
+    id = "local.ollama"
+    capability = Capability.LLM
+
+    def __init__(self, model: str = "llama3.1", url: str = "http://127.0.0.1:11434"):
+        self.model, self.url = model, url
+
+    def available(self) -> bool:
+        try:
+            urllib.request.urlopen(self.url + "/api/tags", timeout=0.3)
+            return True
+        except Exception:
+            return False
+
+    def run(self, req: ProviderRequest) -> ProviderResult:
+        body = json.dumps({"model": self.model, "prompt": req.prompt, "stream": False,
+                           "options": {"seed": req.seed}, "format": "json"}).encode()
+        r = urllib.request.urlopen(urllib.request.Request(self.url + "/api/generate", body,
+                                                          {"Content-Type": "application/json"}), timeout=120)
+        return ProviderResult(data=json.loads(json.loads(r.read())["response"]))
+
+
+# --------------------------------------------------------------------------- TTS
+class SystemTTS(_Local):
+    """Uses espeak-ng / macOS `say` when installed (free, offline)."""
+    id = "local.system_tts"
+    capability = Capability.TTS
+
+    def _bin(self):
+        return shutil.which("espeak-ng") or shutil.which("espeak") or shutil.which("say")
+
+    def available(self) -> bool:
+        return self._bin() is not None
+
+    def run(self, req: ProviderRequest) -> ProviderResult:
+        b = self._bin()
+        out = req.out_dir / f"{req.params['clip_id']}.wav"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        lang = req.params.get("language", "en")
+        if b and b.endswith("say"):
+            aiff = out.with_suffix(".aiff")
+            subprocess.run([b, "-o", str(aiff), req.prompt], check=True)
+            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(aiff), str(out)], check=True)
+        else:
+            subprocess.run([b, "-v", lang, "-w", str(out), req.prompt], check=True)
+        return ProviderResult(outputs=[out], data={"voice": req.identity})
+
+
+class PlaceholderTTS(_Local):
+    """Deterministic voice stand-in: syllable-rate tones with a fixed per-voice timbre.
+
+    Same voice id -> same pitch/timbre everywhere (voice consistency is testable).
+    """
+    id = "local.placeholder_tts"
+    capability = Capability.TTS
+
+    def run(self, req: ProviderRequest) -> ProviderResult:
+        rate = 48000
+        words = req.prompt.split()
+        dur = max(1.0, len(words) / WORDS_PER_SECOND)
+        vh = int(hashlib.sha256(req.identity.encode()).hexdigest()[:6], 16)
+        f0 = 110 + (vh % 120)  # stable per voice
+        t = np.arange(int(dur * rate)) / rate
+        syll = 4.5
+        env = np.clip(np.sin(np.pi * syll * t) ** 2, 0, 1)
+        rng = _rng(req.seed, req.prompt)
+        jitter = np.repeat(rng.normal(0, 12, int(dur * syll) + 2), int(rate / syll) + 1)[: t.size]
+        f = f0 + jitter
+        phase = 2 * np.pi * np.cumsum(f) / rate
+        sig = sum(a * np.sin(k * phase) for k, a in [(1, 0.6), (2, 0.25), (3, 0.12)])
+        sig = 0.35 * sig * env
+        out = write_wav(req.out_dir / f"{req.params['clip_id']}.wav", sig, rate)
+        return ProviderResult(outputs=[out], data={"voice": req.identity, "f0": f0, "duration_s": dur},
+                              placeholder=True)
+
+
+# --------------------------------------------------------------------------- music
+class ProceduralMusic(_Local):
+    id = "local.procedural_music"
+    capability = Capability.MUSIC
+
+    def run(self, req: ProviderRequest) -> ProviderResult:
+        rate = 48000
+        dur = float(req.params.get("duration_s", 10))
+        mood = req.params.get("mood", "calm")
+        roots = {"calm": 55.0, "mystic": 58.27, "epic": 49.0}
+        root = roots.get(mood, 55.0)
+        ratios = [1, 1.5, 2, 2.5, 3] if mood != "mystic" else [1, 1.2, 1.5, 1.8, 2.4]
+        t = np.arange(int(dur * rate)) / rate
+        rng = _rng(req.seed, mood)
+        sig = np.zeros_like(t)
+        for r in ratios:
+            lfo = 0.5 + 0.5 * np.sin(2 * np.pi * rng.uniform(0.03, 0.12) * t + rng.uniform(0, 6.28))
+            sig += lfo * np.sin(2 * np.pi * root * r * 2 * t)
+        fade = np.minimum(1, np.minimum(t / 2.0, (dur - t) / 2.0).clip(0))
+        sig = 0.08 * sig / len(ratios) * fade
+        stereo = np.stack([sig, np.roll(sig, 480)], axis=1)
+        out = write_wav(req.out_dir / f"music-{mood}.wav", stereo, rate)
+        return ProviderResult(outputs=[out], data={"mood": mood}, placeholder=True,
+                              license_spdx="LicenseRef-Generated")
+
+
+# --------------------------------------------------------------------------- texture
+class ProceduralTexture(_Local):
+    id = "local.procedural_texture"
+    capability = Capability.TEXTURE
+
+    def run(self, req: ProviderRequest) -> ProviderResult:
+        size = int(req.params.get("size", 256))
+        rng = _rng(req.seed, req.prompt)
+        base = rng.random((size // 16 + 1, size // 16 + 1))
+        img = np.kron(base, np.ones((16, 16)))[:size, :size]
+        img = (img * 255).astype(np.uint8)
+        out = req.out_dir / f"tex-{hashlib.sha1(req.prompt.encode()).hexdigest()[:8]}.png"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        Image.fromarray(img, "L").save(out)
+        return ProviderResult(outputs=[out], placeholder=True)
+
+
+# --------------------------------------------------------------------------- paid example (disabled)
+class CloudVideoStub:
+    """Shape of a commercial text-to-video provider. Never runs in P0.
+
+    Present so that cost policy (paid provider denial) is exercised by tests.
+    """
+    id = "cloud.text_to_video_stub"
+    capability = Capability.TEXT_TO_VIDEO
+    paid = True
+    local = False
+    price_per_second_eur = 0.35
+
+    def available(self) -> bool:
+        return False  # no credentials configured; integrating is a P1 decision
+
+    def estimate_eur(self, req: ProviderRequest) -> float:
+        return round(self.price_per_second_eur * float(req.params.get("duration_s", 5)), 4)
+
+    def run(self, req: ProviderRequest) -> ProviderResult:
+        raise NotImplementedError("commercial providers are not integrated in P0")
+
+
+def default_providers():
+    return [TemplateLLM(), OllamaLLM(), SystemTTS(), PlaceholderTTS(), ProceduralMusic(),
+            ProceduralTexture(), CloudVideoStub()]
+
