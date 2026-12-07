@@ -191,4 +191,6 @@ def test_real_blender_render(tmp_path, shared_runs, projection, eyes):
         for tag, digs in res["digests"].items():
             assert len(digs) == 2
             img = np.asarray(Image.open(sorted((out / tag).glob("*.png"))[0]))
-            assert img.shape[:2] == (h, w) and img.mean() > 3, f"{spec.id} {tag} looks black"
+            assert img.shape[:2] == (h, w)
+            # space shots are mostly black by design: require a clearly lit subject somewhere
+            assert np.percentile(img, 99.5) > 40, f"{spec.id} {tag} looks empty"
