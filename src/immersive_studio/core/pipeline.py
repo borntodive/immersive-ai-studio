@@ -65,6 +65,9 @@ class StudioConfig:
     gpu: str = "local"  # local | runpod: where Blender-family renders execute (runpod = on-demand, paid)
     worker_mode: str = "inline"  # inline | external
     render_on_errors: bool = False
+    # paid spend already incurred this month outside the local ledger (e.g. RunPod billing API);
+    # not part of the run fingerprint
+    external_spent_month_eur: float = 0.0
     provider_preferences: dict[str, list[str]] = field(default_factory=lambda: {
         "llm": ["local.template_llm"], "tts": ["local.system_tts", "local.placeholder_tts"]})
 
@@ -86,7 +89,8 @@ class Pipeline:
         self.cfg = config
         self.cfg.workdir = Path(self.cfg.workdir)
         self.store = store or Store(self.cfg.workdir / "studio.db")
-        self.costs = CostGuard(self.store, CostPolicy(config.monthly_cap_eur, config.allow_paid))
+        self.costs = CostGuard(self.store, CostPolicy(config.monthly_cap_eur, config.allow_paid,
+                                                          external_spent_month_eur=config.external_spent_month_eur))
         self.registry = registry or PluginRegistry(config.enabled_plugins).discover()
         self.hub = hub or ProviderHub(self.costs, config.provider_preferences)
         if hub is None:
@@ -126,22 +130,50 @@ class Pipeline:
         return ok
 
     # ------------------------------------------------------------------ run
-    def run(self, prod: Production) -> RunResult:
-        self.events = []
+    def _fingerprint(self, prod: Production) -> tuple[dict, str]:
         cfg_fp = {k: (str(v) if isinstance(v, Path) else v) for k, v in self.cfg.__dict__.items()
-                  if k not in ("workdir", "worker_mode")}
-        run_id = f"{prod.id}-{stable_hash({'p': prod.model_dump(mode='json'), 'c': cfg_fp})[:10]}"
+                  if k not in ("workdir", "worker_mode", "external_spent_month_eur")}
+        return cfg_fp, f"{prod.id}-{stable_hash({'p': prod.model_dump(mode='json'), 'c': cfg_fp})[:10]}"
+
+    def estimate(self, prod: Production) -> dict[str, Any]:
+        """Dry run: screenplay + USS compile, then the render cost estimate per delivery.
+
+        Nothing is rendered and nothing paid is called (the local LLM stage is free);
+        use it to show the expected spend before authorising a paid run.
+        """
+        self.events = []
+        _, run_id = self._fingerprint(prod)
+        run_id += "-estimate"
         run_dir = self.cfg.workdir / "runs" / run_id
         run_dir.mkdir(parents=True, exist_ok=True)
-        self.store.create_run(run_id, prod.id, cfg_fp)
-        ctx = CallContext(run_id, prod.id, prod.budget_eur)
-        report = QualityReport(id=f"qa-{run_id}", run_id=run_id)
+        self.registry.require(prod)
+        specs = self._prepare(run_id, CallContext(run_id, prod.id, prod.budget_eur), prod, run_dir)
+        fps = self._fps(prod)
+        n_frames = sum(math.ceil(s.duration_s * fps) for s in specs.values())
+        bid = self._backend_id()
+        backend = self.render_backends[bid]
+        out: dict[str, Any] = {"backend": bid, "paid": bool(backend.paid), "quality": self.quality.id,
+                               "frames": n_frames, "fps": fps, "deliveries": {}}
+        for d in (self.cfg.deliveries or [d.value for d in prod.deliveries]):
+            prof = profile(DeliveryFormat(d), self.cfg.preview_scale * self.quality.resolution_scale)
+            if not prof.prerendered:
+                continue
+            q = self.quality.blender_settings()
+            kw = dict(width=prof.eye_width, height=prof.eye_height, frames=n_frames, eyes=len(prof.eyes), quality=q)
+            est = {"eur": backend.estimate_eur(**kw), "width": prof.eye_width, "height": prof.eye_height,
+                   "eyes": len(prof.eyes)}
+            if hasattr(backend, "estimate_seconds"):
+                est["gpu_seconds"] = round(backend.estimate_seconds(**kw), 1)
+            out["deliveries"][d] = est
+        out["total_eur"] = round(sum(v["eur"] for v in out["deliveries"].values()), 4)
+        out["month_spent_eur"] = round(self.costs.spent_month(), 4)
+        out["monthly_cap_eur"] = self.cfg.monthly_cap_eur
+        out["production_budget_eur"] = prod.budget_eur
+        out["within_caps"] = (out["month_spent_eur"] + out["total_eur"] <= self.cfg.monthly_cap_eur
+                              and out["total_eur"] <= prod.budget_eur)
+        return out
 
-        self.registry.require(prod)  # missing plugins -> explicit PluginError, Core untouched
-        if self.quality.requires_approval and prod.approval != ApprovalState.APPROVED:
-            raise PipelineBlocked(f"{self.quality.id} renders require an approved production "
-                                  f"(set approval: approved in the brief after review)")
-
+    def _prepare(self, run_id: str, ctx: CallContext, prod: Production, run_dir: Path) -> dict[str, SceneSpec]:
         # 1. screenplay (LLM provider + plugin narrative rules)
         rules = [r for p in prod.plugins for r in self.registry.get(p.id).narrative_rules()]
         for sc in prod.iter_scenes():
@@ -170,6 +202,22 @@ class Pipeline:
             to_usda(spec, uss_dir / f"{sc.id}.usda")
             sc.uss_ref = str(path)
             specs[sc.id] = spec
+        return specs
+
+    def run(self, prod: Production) -> RunResult:
+        self.events = []
+        cfg_fp, run_id = self._fingerprint(prod)
+        run_dir = self.cfg.workdir / "runs" / run_id
+        run_dir.mkdir(parents=True, exist_ok=True)
+        self.store.create_run(run_id, prod.id, cfg_fp)
+        ctx = CallContext(run_id, prod.id, prod.budget_eur)
+        report = QualityReport(id=f"qa-{run_id}", run_id=run_id)
+
+        self.registry.require(prod)  # missing plugins -> explicit PluginError, Core untouched
+        if self.quality.requires_approval and prod.approval != ApprovalState.APPROVED:
+            raise PipelineBlocked(f"{self.quality.id} renders require an approved production "
+                                  f"(set approval: approved in the brief after review)")
+        specs = self._prepare(run_id, ctx, prod, run_dir)
 
         # 3. validation gate (schema, continuity, sources, plugin validators)
         report.issues += self._validate(prod, specs)

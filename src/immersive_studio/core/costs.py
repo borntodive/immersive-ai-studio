@@ -32,6 +32,9 @@ class CostPolicy:
     monthly_cap_eur: float = 100.0
     allow_paid: bool = False
     warn_ratio: float = 0.8
+    # spend already incurred this month outside this ledger (e.g. RunPod billing API,
+    # runs from other machines/CI); counted against the monthly cap
+    external_spent_month_eur: float = 0.0
 
 
 def _month(ts: float | None = None) -> str:
@@ -45,6 +48,9 @@ class CostGuard:
 
     # aggregates ---------------------------------------------------------------
     def spent_month(self, month: str | None = None) -> float:
+        return self._ledger_month(month) + self.policy.external_spent_month_eur
+
+    def _ledger_month(self, month: str | None = None) -> float:
         rows = self.store.q(
             "SELECT COALESCE(SUM(CASE status WHEN 'committed' THEN actual WHEN 'reserved' THEN estimated ELSE 0 END),0) "
             "FROM costs WHERE month=?",

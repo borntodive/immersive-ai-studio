@@ -7,8 +7,11 @@ from pathlib import Path
 from PIL import Image
 
 
-def main(root: str, out: str, tile_h: int = 120) -> None:
+def main(root: str, out: str, tile_h: int = 120, max_tiles: int = 48) -> None:
     files = sorted(Path(root).rglob("*.png"))
+    if len(files) > max_tiles:  # evenly sampled, always keeping first and last
+        step = (len(files) - 1) / (max_tiles - 1)
+        files = [files[round(i * step)] for i in range(max_tiles)]
     tiles = []
     for f in files:
         im = Image.open(f).convert("RGB")
@@ -26,4 +29,4 @@ def main(root: str, out: str, tile_h: int = 120) -> None:
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2])
+    main(sys.argv[1], sys.argv[2], *(int(x) for x in sys.argv[3:5]))

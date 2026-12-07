@@ -1,0 +1,90 @@
+name: gpu-render
+# PAID: renders a production with Blender Cycles on the RunPod endpoint.
+# Guards: confirm input must be "SPEND", allow-paid is explicit, the month's real
+# RunPod spend (billing API) is counted against the cap before any job is queued,
+# and the production budget in the brief still applies.
+on:
+  workflow_dispatch:
+    inputs:
+      brief:
+        description: "production brief"
+        default: "productions/saturn.yaml"
+      quality:
+        description: "draft | cinematic (cinematic needs approval: approved)"
+        default: "draft"
+      deliveries:
+        description: "comma-separated delivery formats"
+        default: "flat_2d"
+      fps:
+        description: "frame-rate override (empty = brief)"
+        default: ""
+      monthly_cap:
+        description: "monthly cap EUR (<= 100)"
+        default: "30"
+      confirm:
+        description: "type SPEND to authorise paid GPU time"
+        required: true
+permissions:
+  contents: write
+concurrency: gpu-render
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Spend confirmation
+        run: |
+          test "${{ inputs.confirm }}" = "SPEND" || { echo "::error::confirm must be SPEND"; exit 1; }
+          python3 -c "import sys; sys.exit(0 if float('${{ inputs.monthly_cap }}') <= 100 else 1)" \
+            || { echo "::error::monthly cap above 100 EUR"; exit 1; }
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: pip install -e .
+      - name: Estimate
+        env:
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
+        run: |
+          export IAS_RUNPOD_EUR_PER_S=$(ias runpod price | python -c "import json,sys;print(json.load(sys.stdin)['usd_per_s'])")
+          echo "IAS_RUNPOD_EUR_PER_S=$IAS_RUNPOD_EUR_PER_S" >> "$GITHUB_ENV"
+          echo "IAS_RUNPOD_ENDPOINT=$(ias runpod endpoint)" >> "$GITHUB_ENV"
+          FPS=${{ inputs.fps }}
+          ias run "${{ inputs.brief }}" --workdir studio-data --quality "${{ inputs.quality }}" --gpu runpod \
+            --deliveries "${{ inputs.deliveries }}" --monthly-cap "${{ inputs.monthly_cap }}" ${FPS:+--fps $FPS} \
+            --estimate | tee estimate.json
+      - name: Render on RunPod (paid)
+        env:
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
+        run: |
+          FPS=${{ inputs.fps }}
+          ias run "${{ inputs.brief }}" --workdir studio-data --quality "${{ inputs.quality }}" --gpu runpod \
+            --allow-paid --deliveries "${{ inputs.deliveries }}" --monthly-cap "${{ inputs.monthly_cap }}" \
+            ${FPS:+--fps $FPS} | tee result.json
+      - name: Spend after run
+        if: always()
+        env:
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
+        run: ias runpod spend | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Contact sheet (base64 JPEG in the log)
+        if: always()
+        run: |
+          python tools/contact_sheet.py studio-data/runs contact.jpg > /dev/null || exit 0
+          echo "CONTACT_B64_BEGIN"; base64 -w0 contact.jpg; echo; echo "CONTACT_B64_END"
+      - name: Publish outputs to the renders branch
+        if: success()
+        run: |
+          RUN=$(python -c "import json;print(json.load(open('result.json'))['run_id'])")
+          mkdir -p /tmp/out/$RUN
+          cp estimate.json result.json contact.jpg /tmp/out/$RUN/ 2>/dev/null || true
+          cp studio-data/runs/$RUN/manifest.json studio-data/runs/$RUN/quality_report.md /tmp/out/$RUN/
+          find studio-data/runs/$RUN/deliveries -name '*.mp4' -size -90M -exec cp {} /tmp/out/$RUN/ \;
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin renders && git checkout renders || git checkout --orphan renders
+          git rm -rq --cached . 2>/dev/null || true
+          find . -mindepth 1 -maxdepth 1 ! -name .git ! -name renders -exec rm -rf {} +
+          mkdir -p renders && cp -r /tmp/out/$RUN renders/
+          git add renders && git commit -qm "render $RUN" && git push origin renders
+          echo "Outputs: renders/$RUN on branch renders" >> "$GITHUB_STEP_SUMMARY"
