@@ -57,6 +57,7 @@ class StudioConfig:
     allow_paid: bool = False
     quality: str = "preview"  # preview | final (final requires approval)
     preview_scale: float = 1.0
+    supersample: int = 2  # anti-aliasing: k*k samples per pixel in preview renders
     render_fps: int | None = None  # preview frame-rate override
     deliveries: list[str] | None = None  # override production deliveries
     compute: str = "local"  # local | cloud_gpu (on-demand, paid)
@@ -415,12 +416,13 @@ class Pipeline:
             frames = list(range(math.ceil(spec.duration_s * fps)))
             jid = "render-" + stable_hash({"uss": file_sha256(uss_path), "fmt": fmt.value, "w": prof.eye_width,
                                            "h": prof.eye_height, "fps": fps, "proj": prof.projection,
-                                           "out": str(run_dir)})[:16]
+                                           "ss": self.cfg.supersample, "out": str(run_dir)})[:16]
             out_dir = run_dir / "frames" / fmt.value / sid
             self.store.enqueue(jid, run_id, "render", {
                 "uss_path": str(uss_path), "projection": prof.projection, "eyes": list(prof.eyes),
                 "width": prof.eye_width, "height": prof.eye_height, "frames": frames, "fps": fps,
-                "out_dir": str(out_dir), "backend": "preview_raycast"})
+                "out_dir": str(out_dir), "backend": "preview_raycast",
+                "supersample": self.cfg.supersample})
             job_ids.append(jid)
             scene_dirs.append(out_dir)
         if self.cfg.worker_mode == "inline":

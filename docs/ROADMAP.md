@@ -36,20 +36,20 @@ Ogni voce a pagamento richiede autorizzazione esplicita e rientra nel cap di 100
 ## Rendering & Composition
 | Capability | P0 | P1 | P2 |
 |---|---|---|---|
-| Preview ray-caster | ✅ tutte le proiezioni | AA, ombre morbide | |
+| Preview ray-caster | ✅ tutte le proiezioni | ✅ AA (supersampling), ombre morbide | |
 | Blender | generazione script bpy | render Cycles su GPU on-demand | baking per runtime |
 | Unreal | contratto | | Movie Render Queue via USD |
 | Stereo | ✅ stereo + ODS | controllo convergenza | |
 | Compositing, AI enhancement, upscaling, interpolazione | – | upscaling/interpolazione locali | enhancement AI |
 | Audio spaziale | ✅ FOA AmbiX | HOA, binaurale | object-based |
-| Encoding | ✅ H.264 | H.265/10-bit, metadati sferici | MV-HEVC |
+| Encoding | ✅ H.264 | ✅ metadati sferici; H.265/10-bit | MV-HEVC |
 
 ## Delivery
 | Formato | P0 | P1 | P2 |
 |---|---|---|---|
 | Video 2D | ✅ | 4K | |
 | Cinema stereoscopico | ✅ SBS | DCP-ready master | |
-| VR180 / VR360 | ✅ SBS / TB ODS | iniezione metadati spatial-media | 8K |
+| VR180 / VR360 | ✅ SBS / TB ODS | ✅ metadati Spherical Video V2 (st3d/sv3d) | 8K |
 | Fulldome | ✅ domemaster | 4K dome, tilt configurabile | |
 | Spatial Video | master SBS + metadati | | MV-HEVC |
 | Interattivo | ✅ glTF + USD + manifest | runtime WebXR viewer | build Meta Quest (OpenXR), altri visori |

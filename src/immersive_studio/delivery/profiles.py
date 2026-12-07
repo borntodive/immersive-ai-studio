@@ -36,7 +36,7 @@ PROFILES: dict[DeliveryFormat, DeliveryProfile] = {
     DeliveryFormat.VR180: DeliveryProfile(
         DeliveryFormat.VR180, "equirect180", (-1, 1), "sbs", 360, 360,
         metadata={"projection": "equirectangular", "fov": 180, "stereo_mode": "left_right"},
-        notes="Spherical metadata (Google spatial-media v2) injected in P1; sidecar JSON in P0."),
+        notes="Spherical Video V2 metadata (st3d/sv3d) injected into the MP4."),
     DeliveryFormat.VR360: DeliveryProfile(
         DeliveryFormat.VR360, "equirect360", (-1, 1), "tb", 640, 320,
         metadata={"projection": "equirectangular", "fov": 360, "stereo_mode": "top_bottom", "ods": True}),

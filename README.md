@@ -44,7 +44,7 @@ ias plugins                                   # plugin installati
 pytest -q                                     # suite completa (≈ 1 min)
 
 # Caso 1: documentario scientifico (plugin Astronomy)
-ias run productions/saturn.yaml --scale 0.5 --fps 12
+ias run productions/saturn.yaml --scale 0.5 --fps 12            # --aa 1 disattiva l'anti-aliasing
 
 # Caso 2: fiction (solo plugin Generic)
 ias run productions/enchanted_forest.yaml --scale 0.5 --fps 12

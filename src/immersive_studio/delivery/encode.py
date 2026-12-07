@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image
 
 from .profiles import DeliveryProfile
+from .spatial_meta import inject
 
 
 class EncodeError(RuntimeError):
@@ -56,10 +57,16 @@ def encode(frames_dir: Path, fps: int, out: Path, profile: DeliveryProfile, audi
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
         raise EncodeError(r.stderr[-2000:])
+    md = profile.metadata
+    injected = False
+    if md.get("projection") == "equirectangular":
+        inject(out, md.get("stereo_mode", "mono"), int(md["fov"]))
+        injected = True
     sidecar = out.with_suffix(".delivery.json")
     sidecar.write_text(json.dumps({"format": profile.format.value, "projection": profile.projection,
                                    "packing": profile.packing, "eye_size": [profile.eye_width, profile.eye_height],
-                                   "fps": fps, "metadata": profile.metadata, "notes": profile.notes}, indent=2))
+                                   "fps": fps, "metadata": profile.metadata,
+                                   "spherical_v2_injected": injected, "notes": profile.notes}, indent=2))
     return out
 
 

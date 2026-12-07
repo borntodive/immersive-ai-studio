@@ -28,3 +28,10 @@ Ogni criterio è verificato da test automatici (`pytest -q`, eseguiti anche in C
 | 22 | Worker separati | `test_persistence_workers.py::test_external_workers_consume_queue` |
 | 23 | Delivery multipli dallo stesso USS | `test_productions.py::test_exports_exist_with_expected_duration` (2D, stereo, pacchetto interattivo) |
 | 24 | Pipeline interattiva distinta dal video | `delivery/interactive.py`, manifest con profili dispositivo (Quest primo target, OpenXR, WebXR) |
+
+## P1 (incrementi)
+
+| # | Criterio | Verifica |
+|---|---|---|
+| P1-1 | I video VR180/VR360 sono riconosciuti come VR (Spherical Video V2: `st3d` + `sv3d`) da ffprobe e dai player compatibili (Meta Quest, YouTube, VLC) | `test_vr_delivery.py::test_inject_*`, `::test_pipeline_vr_exports_are_tagged` (moov all'inizio e alla fine, iniezione idempotente, file ancora decodificabile) |
+| P1-2 | Anteprime con anti-aliasing deterministico | `test_vr_delivery.py::test_supersampling_antialiases_edges` |
