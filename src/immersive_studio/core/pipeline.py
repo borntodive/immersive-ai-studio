@@ -28,6 +28,8 @@ from ..delivery.encode import encode, pack_frames, probe_duration
 from ..delivery.interactive import build_package
 from ..delivery.interop import to_usda
 from ..delivery.profiles import profile
+from ..render.base import backends
+from ..render.quality import quality
 from ..providers.base import Capability, ProviderRequest
 from ..providers.hub import CallContext, ProviderHub
 from ..providers.local import default_providers
@@ -55,13 +57,12 @@ class StudioConfig:
     enabled_plugins: list[str] | None = None  # None: all installed plugins; []: Core only
     monthly_cap_eur: float = 100.0
     allow_paid: bool = False
-    quality: str = "preview"  # preview | final (final requires approval)
+    quality: str = "preview"  # preview | draft | cinematic (cinematic requires an approved production)
     preview_scale: float = 1.0
     supersample: int = 2  # anti-aliasing: k*k samples per pixel in preview renders
     render_fps: int | None = None  # preview frame-rate override
     deliveries: list[str] | None = None  # override production deliveries
-    compute: str = "local"  # local | cloud_gpu (on-demand, paid)
-    compute_rate_eur_h: float = 0.0
+    gpu: str = "local"  # local | runpod: where Blender-family renders execute (runpod = on-demand, paid)
     worker_mode: str = "inline"  # inline | external
     render_on_errors: bool = False
     provider_preferences: dict[str, list[str]] = field(default_factory=lambda: {
@@ -81,7 +82,7 @@ class RunResult:
 
 class Pipeline:
     def __init__(self, config: StudioConfig, registry: PluginRegistry | None = None, store: Store | None = None,
-                 hub: ProviderHub | None = None):
+                 hub: ProviderHub | None = None, render_backends: dict | None = None):
         self.cfg = config
         self.cfg.workdir = Path(self.cfg.workdir)
         self.store = store or Store(self.cfg.workdir / "studio.db")
@@ -92,6 +93,8 @@ class Pipeline:
             for p in default_providers():
                 self.hub.register(p)
         self.events: list[tuple[str, str]] = []
+        self.render_backends = render_backends or backends()
+        self.quality = quality(config.quality)
 
     # ------------------------------------------------------------------ helpers
     def _stage(self, run_id: str, name: str, inputs: Any, fn: Callable[[], Any],
@@ -135,8 +138,9 @@ class Pipeline:
         report = QualityReport(id=f"qa-{run_id}", run_id=run_id)
 
         self.registry.require(prod)  # missing plugins -> explicit PluginError, Core untouched
-        if self.cfg.quality == "final" and prod.approval != ApprovalState.APPROVED:
-            raise PipelineBlocked("final-quality render requires an approved production")
+        if self.quality.requires_approval and prod.approval != ApprovalState.APPROVED:
+            raise PipelineBlocked(f"{self.quality.id} renders require an approved production "
+                                  f"(set approval: approved in the brief after review)")
 
         # 1. screenplay (LLM provider + plugin narrative rules)
         rules = [r for p in prod.plugins for r in self.registry.get(p.id).narrative_rules()]
@@ -182,7 +186,7 @@ class Pipeline:
         exports: dict[str, str] = {}
         frame_digests: dict[str, Any] = {}
         for fmt in deliveries:
-            prof = profile(fmt, self.cfg.preview_scale)
+            prof = profile(fmt, self.cfg.preview_scale * self.quality.resolution_scale)
             if not prof.prerendered:
                 man = build_package(prod.id, list(specs.values()), audio, run_dir / "deliveries" / fmt.value)
                 exports[fmt.value] = str(run_dir / "deliveries" / fmt.value / "manifest.json")
@@ -195,7 +199,7 @@ class Pipeline:
             packed = run_dir / "deliveries" / fmt.value / "frames"
             pack_frames(scene_dirs, prof, packed)
             out = encode(packed, self._fps(prod), run_dir / "deliveries" / fmt.value / f"{prod.id}-{fmt.value}.mp4",
-                         prof, audio=Path(audio["master"]))
+                         prof, audio=Path(audio["master"]), crf=self.quality.crf)
             exports[fmt.value] = str(out)
             # QA on rendered output
             report.issues += self._qa_render(prod, specs, fmt, prof, scene_dirs, out, audio)
@@ -403,45 +407,61 @@ class Pipeline:
                            lambda: mix(cues, total, audio_dir), valid=self._files_exist("master", "ambix"))
 
     # ------------------------------------------------------------------ render
+    def _backend_id(self) -> str:
+        if self.quality.backend == "preview_raycast":
+            return "preview_raycast"
+        return "runpod" if self.cfg.gpu == "runpod" else "blender"
+
     def _render(self, run_id, ctx, prod, specs, fmt, prof, run_dir):
         fps = self._fps(prod)
+        bid = self._backend_id()
+        backend = self.render_backends[bid]
+        q = self.quality.blender_settings()
         job_ids, scene_dirs = [], []
-        total_frames = sum(math.ceil(s.duration_s * fps) for s in specs.values()) * len(prof.eyes)
-        est = self._compute_estimate(total_frames, prof)
+        n_frames = sum(math.ceil(s.duration_s * fps) for s in specs.values())
+        est = backend.estimate_eur(width=prof.eye_width, height=prof.eye_height, frames=n_frames,
+                                   eyes=len(prof.eyes), quality=q)
+        # spend is authorised BEFORE any job is queued; paid backends need allow_paid + budget
         rid = self.costs.authorize(run_id=run_id, production_id=prod.id, production_budget=prod.budget_eur,
-                                   provider=f"compute.{self.cfg.compute}", capability="render",
-                                   estimate_eur=est, paid=self.cfg.compute != "local")
+                                   provider=f"render.{bid}", capability="render", estimate_eur=est,
+                                   paid=backend.paid)
+        if not backend.available():
+            self.costs.release(rid)
+            raise PipelineBlocked(f"render backend {bid!r} is not available on this machine/config")
         for sid, spec in specs.items():
             uss_path = Path(next(s.uss_ref for s in prod.iter_scenes() if s.id == sid))
             frames = list(range(math.ceil(spec.duration_s * fps)))
             jid = "render-" + stable_hash({"uss": file_sha256(uss_path), "fmt": fmt.value, "w": prof.eye_width,
                                            "h": prof.eye_height, "fps": fps, "proj": prof.projection,
-                                           "ss": self.cfg.supersample, "out": str(run_dir)})[:16]
+                                           "ss": self.cfg.supersample, "q": q, "backend": bid,
+                                           "out": str(run_dir)})[:16]
             out_dir = run_dir / "frames" / fmt.value / sid
             self.store.enqueue(jid, run_id, "render", {
                 "uss_path": str(uss_path), "projection": prof.projection, "eyes": list(prof.eyes),
                 "width": prof.eye_width, "height": prof.eye_height, "frames": frames, "fps": fps,
-                "out_dir": str(out_dir), "backend": "preview_raycast",
-                "supersample": self.cfg.supersample})
+                "out_dir": str(out_dir), "backend": bid, "quality": q,
+                "supersample": self.cfg.supersample if bid == "preview_raycast" else 1})
             job_ids.append(jid)
             scene_dirs.append(out_dir)
+        already_done = {j["id"] for j in self.store.jobs_by_ids(job_ids) if j["status"] == "done"}
         if self.cfg.worker_mode == "inline":
-            Worker(self.store, name="inline").drain()
+            Worker(self.store, name="inline", render_backends=self.render_backends).drain()
         status = {j["id"]: j for j in self.store.jobs_by_ids(job_ids)}
         pending = [j for j in job_ids if status.get(j, {}).get("status") != "done"]
+        # only jobs completed now cost money now (resumed jobs were paid in an earlier run)
+        actual = round(sum(float(status[j]["result"].get("cost_eur", 0.0)) for j in job_ids
+                           if status.get(j, {}).get("status") == "done" and j not in already_done), 4)
         if pending:
-            self.costs.release(rid)
+            # whatever was really spent on completed chunks is still recorded
+            if actual:
+                self.costs.commit(rid, actual)
+            else:
+                self.costs.release(rid)
             errs = "; ".join(status[j]["error"] for j in pending if j in status and status[j]["error"])
             raise PipelineBlocked(f"{len(pending)} render job(s) not completed for {fmt.value}: {errs}")
-        self.costs.commit(rid, est)
+        self.costs.commit(rid, actual)
         digests = {sid: status[j]["result"].get("digests", {}) for sid, j in zip(specs, job_ids)}
         return scene_dirs, digests
-
-    def _compute_estimate(self, frames: int, prof) -> float:
-        if self.cfg.compute == "local":
-            return 0.0
-        secs_per_frame = 2.0 * (prof.eye_width * prof.eye_height) / (1920 * 1080)
-        return round(frames * secs_per_frame / 3600 * self.cfg.compute_rate_eur_h, 4)
 
     def _qa_render(self, prod, specs, fmt, prof, scene_dirs, out: Path, audio) -> list[QualityIssue]:
         issues = []

@@ -52,6 +52,9 @@ ias run productions/enchanted_forest.yaml --scale 0.5 --fps 12
 # Disabilitare Astronomy: il Core e le produzioni non scientifiche continuano a funzionare
 ias run productions/enchanted_forest.yaml --plugins generic
 
+# Qualità cinematografica (Blender Cycles, locale o GPU RunPod): vedi docs/GPU_RUNPOD.md
+ias run productions/saturn.yaml --quality draft --gpu runpod --allow-paid
+
 # Worker separati
 ias run productions/saturn.yaml --external-workers   # accoda i render
 ias worker --idle-exit 5                             # in un altro processo/macchina

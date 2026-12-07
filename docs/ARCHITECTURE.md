@@ -64,7 +64,10 @@ P0 integra solo provider locali e gratuiti (`TemplateLLM`, `OllamaLLM` opzionale
 ## D. Rendering & Composition (`immersive_studio.render`)
 
 * `RenderBackend`: `PreviewBackend` (ray-caster numpy deterministico con supersampling k×k in luce lineare), `BlenderBackend`
-  (genera script bpy dalla USS, usato se `blender` è presente), `UnrealBackend` (contratto, P2).
+  (`blender_runtime.py` interpreta la USS dentro Blender: Cycles, materiali procedurali, cielo,
+  camere pano/stereo/ODS, motion blur), `RunPodBackend` (stessi job su GPU serverless on-demand,
+  vedi [GPU_RUNPOD.md](GPU_RUNPOD.md)), `UnrealBackend` (contratto, P2). La qualità è scelta da
+  `render/quality.py` (`preview`, `draft`, `cinematic`).
 * Le **proiezioni** sono separate dal motore (`projection.py`): perspective, equirect 360/180,
   fisheye 180 (domemaster). Lo stereo usa l'offset dell'occhio; nel 360 si usa
   **omni-directional stereo** (offset perpendicolare alla direzione orizzontale di vista).

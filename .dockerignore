@@ -1,0 +1,7 @@
+.git
+studio-data
+tests
+docs
+**/__pycache__
+*.egg-info
+.env
