@@ -24,6 +24,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--deliveries", help="comma-separated delivery formats override")
     r.add_argument("--scale", type=float, default=1.0, help="preview resolution scale")
     r.add_argument("--fps", type=int, help="preview frame-rate override")
+    r.add_argument("--aa", type=int, default=2, help="anti-aliasing: k*k samples per pixel (1 = off)")
     r.add_argument("--monthly-cap", type=float, default=100.0)
     r.add_argument("--allow-paid", action="store_true", help="authorise paid providers (still capped)")
     r.add_argument("--external-workers", action="store_true", help="enqueue renders for `ias worker`")
@@ -54,7 +55,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     cfg = StudioConfig(workdir=Path(a.workdir), monthly_cap_eur=a.monthly_cap, allow_paid=a.allow_paid,
-                       preview_scale=a.scale, render_fps=a.fps,
+                       preview_scale=a.scale, render_fps=a.fps, supersample=a.aa,
                        enabled_plugins=a.plugins.split(",") if a.plugins else None,
                        deliveries=a.deliveries.split(",") if a.deliveries else None,
                        worker_mode="external" if a.external_workers else "inline")

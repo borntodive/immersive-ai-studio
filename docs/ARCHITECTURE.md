@@ -63,7 +63,7 @@ P0 integra solo provider locali e gratuiti (`TemplateLLM`, `OllamaLLM` opzionale
 
 ## D. Rendering & Composition (`immersive_studio.render`)
 
-* `RenderBackend`: `PreviewBackend` (ray-caster numpy deterministico, P0), `BlenderBackend`
+* `RenderBackend`: `PreviewBackend` (ray-caster numpy deterministico con supersampling k×k in luce lineare), `BlenderBackend`
   (genera script bpy dalla USS, usato se `blender` è presente), `UnrealBackend` (contratto, P2).
 * Le **proiezioni** sono separate dal motore (`projection.py`): perspective, equirect 360/180,
   fisheye 180 (domemaster). Lo stereo usa l'offset dell'occhio; nel 360 si usa
@@ -75,7 +75,8 @@ P0 integra solo provider locali e gratuiti (`TemplateLLM`, `OllamaLLM` opzionale
 
 `DeliveryProfile` = proiezione × occhi × packing × codec × metadati. Video prerenderizzati:
 flat_2d, stereo_3d (SBS), vr180 (SBS), vr360 (TB, ODS), fulldome (domemaster), spatial_video
-(master SBS + metadati; MV-HEVC in roadmap). **Interactive** è una pipeline distinta: stessi USS
+(master SBS + metadati; MV-HEVC in roadmap). I file VR180/VR360 ricevono i box
+Spherical Video V2 (`st3d`, `sv3d`) direttamente nell'MP4 (`delivery/spatial_meta.py`), senza tool esterni. **Interactive** è una pipeline distinta: stessi USS
 e asset, esportati in glTF 2.0 + OpenUSD con manifest runtime e profili dispositivo
 (Meta Quest primo target, OpenXR generico, WebXR, Apple in roadmap).
 

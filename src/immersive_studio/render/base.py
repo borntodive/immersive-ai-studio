@@ -27,7 +27,7 @@ class RenderBackend(Protocol):
     def available(self) -> bool: ...
     def supports(self, projection: str) -> bool: ...
     def render_frames(self, spec: SceneSpec, *, projection: str, eyes: tuple[int, ...], width: int,
-                      height: int, frames: list[int], out_dir: Path) -> dict: ...
+                      height: int, frames: list[int], out_dir: Path, supersample: int = 1) -> dict: ...
 
 
 class PreviewBackend:
@@ -43,14 +43,21 @@ class PreviewBackend:
         return projection in ("perspective", "equirect360", "equirect180", "fisheye180")
 
     def render_frame(self, spec: SceneSpec, frame: int, projection: str, eye: int, width: int,
-                     height: int) -> np.ndarray:
+                     height: int, supersample: int = 1) -> np.ndarray:
+        """Render one frame; ``supersample`` > 1 renders k*k samples per pixel (ordered-grid AA)."""
         t = frame / spec.fps
         s = evaluate(spec, t)
         cam = next(c for c in s.cameras if c.id == s.active_camera)
-        rays = generate_rays(cam, width, height, projection, eye)
-        return self.rc.render(s, rays)
+        k = max(1, int(supersample))
+        rays = generate_rays(cam, width * k, height * k, projection, eye)
+        img = self.rc.render(s, rays)
+        if k == 1:
+            return img
+        lin = (img.astype(np.float32) / 255.0) ** 2.2  # average in linear light
+        lin = lin.reshape(height, k, width, k, 3).mean(axis=(1, 3))
+        return (np.clip(lin, 0, 1) ** (1 / 2.2) * 255 + 0.5).astype(np.uint8)
 
-    def render_frames(self, spec, *, projection, eyes, width, height, frames, out_dir):
+    def render_frames(self, spec, *, projection, eyes, width, height, frames, out_dir, supersample=1):
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         digests: dict[str, list[str]] = {}
@@ -60,7 +67,7 @@ class PreviewBackend:
             ed.mkdir(exist_ok=True)
             digests[tag] = []
             for f in frames:
-                img = self.render_frame(spec, f, projection, eye, width, height)
+                img = self.render_frame(spec, f, projection, eye, width, height, supersample)
                 Image.fromarray(img).save(ed / f"{f:05d}.png", optimize=False)
                 digests[tag].append(frame_digest(img))
         return {"backend": self.id, "dir": str(out_dir), "digests": digests}
@@ -83,7 +90,7 @@ class BlenderBackend:
         from .blender_script import uss_to_bpy
         return uss_to_bpy(spec)
 
-    def render_frames(self, spec, *, projection, eyes, width, height, frames, out_dir):
+    def render_frames(self, spec, *, projection, eyes, width, height, frames, out_dir, supersample=1):
         if not self.available():
             raise RuntimeError("blender binary not found")
         out_dir = Path(out_dir)
