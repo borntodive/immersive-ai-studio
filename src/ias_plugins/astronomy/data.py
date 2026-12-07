@@ -1,0 +1,58 @@
+"""Reference data with explicit provenance. Values in km / degrees.
+
+Sources: NASA NSSDCA planetary fact sheets (public domain, US Government work).
+"""
+from __future__ import annotations
+
+from immersive_studio.core.model import FactualClaim, ReferenceSource
+
+SOURCES = [
+    ReferenceSource(id="nssdc-saturn", title="Saturn Fact Sheet", publisher="NASA NSSDCA",
+                    url="https://nssdc.gsfc.nasa.gov/planetary/factsheet/saturnfact.html", license="Public domain"),
+    ReferenceSource(id="nssdc-saturn-rings", title="Saturnian Rings Fact Sheet", publisher="NASA NSSDCA",
+                    url="https://nssdc.gsfc.nasa.gov/planetary/factsheet/satringfact.html", license="Public domain"),
+    ReferenceSource(id="nssdc-saturn-moons", title="Saturnian Satellite Fact Sheet", publisher="NASA NSSDCA",
+                    url="https://nssdc.gsfc.nasa.gov/planetary/factsheet/saturniansatfact.html",
+                    license="Public domain"),
+]
+
+BODIES = {
+    "saturn": {
+        "equatorial_radius_km": 60268.0,
+        "polar_radius_km": 54364.0,
+        "flattening": 0.09796,
+        "obliquity_deg": 26.73,
+        "rotation_period_h": 10.656,
+        "semi_major_axis_km": 1.432041e9,
+        "bands": ["#c9b48a", "#e3d3a8", "#b89b6a", "#d9c59a", "#a88f63"],
+        "rings": [  # name, inner, outer, colour, opacity (opacity is an artistic proxy of optical depth)
+            ("D", 66900.0, 74510.0, "#6f6558", 0.04),
+            ("C", 74658.0, 92000.0, "#8a7c68", 0.22),
+            ("B", 92000.0, 117580.0, "#d8c7a4", 0.92),
+            ("Cassini Division", 117580.0, 122170.0, "#5b5246", 0.06),
+            ("A", 122170.0, 136775.0, "#c4b393", 0.62),
+        ],
+        "moons": {
+            "mimas": {"radius_km": 198.2, "a_km": 185540.0, "period_d": 0.942, "color": "#bdbdbd"},
+            "enceladus": {"radius_km": 252.1, "a_km": 238040.0, "period_d": 1.370, "color": "#f2f6fa"},
+            "titan": {"radius_km": 2574.7, "a_km": 1221870.0, "period_d": 15.945, "color": "#d9a85b"},
+        },
+    }
+}
+
+CLAIMS = [
+    FactualClaim(id="saturn.equatorial_radius", statement="Saturn's equatorial radius is about 60,268 km.",
+                 value=60268.0, unit="km", source_ids=["nssdc-saturn"], verified=True),
+    FactualClaim(id="saturn.polar_radius", statement="Saturn's polar radius is about 54,364 km.",
+                 value=54364.0, unit="km", source_ids=["nssdc-saturn"], verified=True),
+    FactualClaim(id="saturn.obliquity", statement="Saturn's axis is tilted about 26.7 degrees.",
+                 value=26.73, unit="deg", source_ids=["nssdc-saturn"], verified=True),
+    FactualClaim(id="saturn.rotation", statement="A day on Saturn lasts about 10.7 hours.",
+                 value=10.656, unit="h", source_ids=["nssdc-saturn"], verified=True),
+    FactualClaim(id="saturn.main_rings_extent", statement="The main rings extend to about 136,775 km from the centre.",
+                 value=136775.0, unit="km", source_ids=["nssdc-saturn-rings"], verified=True),
+    FactualClaim(id="saturn.cassini_division", statement="The Cassini Division separates the A and B rings.",
+                 source_ids=["nssdc-saturn-rings"], verified=True),
+    FactualClaim(id="saturn.titan_radius", statement="Titan's radius is about 2,575 km.",
+                 value=2574.7, unit="km", source_ids=["nssdc-saturn-moons"], verified=True),
+]

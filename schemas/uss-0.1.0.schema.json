@@ -1,0 +1,1033 @@
+{
+  "$defs": {
+    "AnimationChannel": {
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "title": "Target",
+          "type": "string"
+        },
+        "path": {
+          "enum": [
+            "translation",
+            "rotation_deg",
+            "scale",
+            "camera.position",
+            "camera.target"
+          ],
+          "title": "Path",
+          "type": "string"
+        },
+        "interpolation": {
+          "default": "linear",
+          "enum": [
+            "linear",
+            "step",
+            "smooth"
+          ],
+          "title": "Interpolation",
+          "type": "string"
+        },
+        "keyframes": {
+          "items": {
+            "$ref": "#/$defs/Keyframe"
+          },
+          "minItems": 1,
+          "title": "Keyframes",
+          "type": "array"
+        }
+      },
+      "required": [
+        "target",
+        "path",
+        "keyframes"
+      ],
+      "title": "AnimationChannel",
+      "type": "object"
+    },
+    "Annulus": {
+      "additionalProperties": false,
+      "description": "Flat ring in the local XZ plane (normal +Y).",
+      "properties": {
+        "type": {
+          "const": "annulus",
+          "default": "annulus",
+          "title": "Type",
+          "type": "string"
+        },
+        "inner_radius": {
+          "minimum": 0,
+          "title": "Inner Radius",
+          "type": "number"
+        },
+        "outer_radius": {
+          "exclusiveMinimum": 0,
+          "title": "Outer Radius",
+          "type": "number"
+        }
+      },
+      "required": [
+        "inner_radius",
+        "outer_radius"
+      ],
+      "title": "Annulus",
+      "type": "object"
+    },
+    "AssetRef": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "asset",
+          "default": "asset",
+          "title": "Type",
+          "type": "string"
+        },
+        "uri": {
+          "title": "Uri",
+          "type": "string"
+        },
+        "format": {
+          "enum": [
+            "gltf",
+            "glb",
+            "usd",
+            "usda",
+            "usdz",
+            "splat",
+            "ply"
+          ],
+          "title": "Format",
+          "type": "string"
+        },
+        "bounds_radius": {
+          "default": 1.0,
+          "title": "Bounds Radius",
+          "type": "number"
+        }
+      },
+      "required": [
+        "uri",
+        "format"
+      ],
+      "title": "AssetRef",
+      "type": "object"
+    },
+    "AudioCue": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "narration",
+            "dialogue",
+            "music",
+            "sfx",
+            "ambience"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "start_s": {
+          "default": 0.0,
+          "title": "Start S",
+          "type": "number"
+        },
+        "asset": {
+          "default": "",
+          "title": "Asset",
+          "type": "string"
+        },
+        "text": {
+          "default": "",
+          "title": "Text",
+          "type": "string"
+        },
+        "speaker": {
+          "default": "",
+          "title": "Speaker",
+          "type": "string"
+        },
+        "position": {
+          "anyOf": [
+            {
+              "maxItems": 3,
+              "minItems": 3,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Position"
+        }
+      },
+      "required": [
+        "id",
+        "role"
+      ],
+      "title": "AudioCue",
+      "type": "object"
+    },
+    "CameraSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "position": {
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Position",
+          "type": "array"
+        },
+        "target": {
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Target",
+          "type": "array"
+        },
+        "up": {
+          "default": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Up",
+          "type": "array"
+        },
+        "fov_deg": {
+          "default": 60.0,
+          "exclusiveMaximum": 179,
+          "exclusiveMinimum": 1,
+          "title": "Fov Deg",
+          "type": "number"
+        },
+        "ipd": {
+          "default": 0.064,
+          "title": "Ipd",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "position",
+        "target"
+      ],
+      "title": "CameraSpec",
+      "type": "object"
+    },
+    "Checker": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "checker",
+          "default": "checker",
+          "title": "Type",
+          "type": "string"
+        },
+        "colors": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Colors",
+          "type": "array"
+        },
+        "size": {
+          "default": 1.0,
+          "title": "Size",
+          "type": "number"
+        }
+      },
+      "required": [
+        "colors"
+      ],
+      "title": "Checker",
+      "type": "object"
+    },
+    "Cylinder": {
+      "additionalProperties": false,
+      "description": "Capped cylinder along local +Y, base at y = 0.",
+      "properties": {
+        "type": {
+          "const": "cylinder",
+          "default": "cylinder",
+          "title": "Type",
+          "type": "string"
+        },
+        "radius": {
+          "exclusiveMinimum": 0,
+          "title": "Radius",
+          "type": "number"
+        },
+        "height": {
+          "exclusiveMinimum": 0,
+          "title": "Height",
+          "type": "number"
+        }
+      },
+      "required": [
+        "radius",
+        "height"
+      ],
+      "title": "Cylinder",
+      "type": "object"
+    },
+    "Empty": {
+      "additionalProperties": false,
+      "description": "Transform-only group (maps to UsdGeom Xform / glTF node without mesh).",
+      "properties": {
+        "type": {
+          "const": "empty",
+          "default": "empty",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "Empty",
+      "type": "object"
+    },
+    "Keyframe": {
+      "additionalProperties": false,
+      "properties": {
+        "t": {
+          "minimum": 0,
+          "title": "T",
+          "type": "number"
+        },
+        "value": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Value",
+          "type": "array"
+        }
+      },
+      "required": [
+        "t",
+        "value"
+      ],
+      "title": "Keyframe",
+      "type": "object"
+    },
+    "LatitudeBands": {
+      "additionalProperties": false,
+      "description": "Generic banded pattern by latitude (planets, striped objects, ...).",
+      "properties": {
+        "type": {
+          "const": "latitude_bands",
+          "default": "latitude_bands",
+          "title": "Type",
+          "type": "string"
+        },
+        "colors": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 2,
+          "title": "Colors",
+          "type": "array"
+        },
+        "frequency": {
+          "default": 6.0,
+          "title": "Frequency",
+          "type": "number"
+        },
+        "turbulence": {
+          "default": 0.0,
+          "title": "Turbulence",
+          "type": "number"
+        }
+      },
+      "required": [
+        "colors"
+      ],
+      "title": "LatitudeBands",
+      "type": "object"
+    },
+    "Light": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "type": {
+          "default": "directional",
+          "enum": [
+            "directional",
+            "point"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "color": {
+          "default": "#ffffff",
+          "title": "Color",
+          "type": "string"
+        },
+        "intensity": {
+          "default": 1.0,
+          "title": "Intensity",
+          "type": "number"
+        },
+        "direction": {
+          "default": [
+            -1.0,
+            -1.0,
+            -0.5
+          ],
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Direction",
+          "type": "array"
+        },
+        "position": {
+          "default": [
+            0.0,
+            10.0,
+            0.0
+          ],
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Position",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "Light",
+      "type": "object"
+    },
+    "Material": {
+      "additionalProperties": false,
+      "properties": {
+        "base_color": {
+          "default": "#bbbbbb",
+          "title": "Base Color",
+          "type": "string"
+        },
+        "emissive": {
+          "default": "#000000",
+          "title": "Emissive",
+          "type": "string"
+        },
+        "emissive_strength": {
+          "default": 0.0,
+          "title": "Emissive Strength",
+          "type": "number"
+        },
+        "roughness": {
+          "default": 0.8,
+          "title": "Roughness",
+          "type": "number"
+        },
+        "opacity": {
+          "default": 1.0,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Opacity",
+          "type": "number"
+        },
+        "pattern": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "checker": "#/$defs/Checker",
+                  "latitude_bands": "#/$defs/LatitudeBands",
+                  "noise": "#/$defs/Noise",
+                  "radial_bands": "#/$defs/RadialBands"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/LatitudeBands"
+                },
+                {
+                  "$ref": "#/$defs/RadialBands"
+                },
+                {
+                  "$ref": "#/$defs/Checker"
+                },
+                {
+                  "$ref": "#/$defs/Noise"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pattern"
+        },
+        "texture_asset": {
+          "default": "",
+          "title": "Texture Asset",
+          "type": "string"
+        }
+      },
+      "title": "Material",
+      "type": "object"
+    },
+    "Node": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "title": "Name",
+          "type": "string"
+        },
+        "kind": {
+          "default": "prop",
+          "enum": [
+            "environment",
+            "character",
+            "prop",
+            "effect",
+            "subject"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "continuity_id": {
+          "default": "",
+          "title": "Continuity Id",
+          "type": "string"
+        },
+        "parent": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parent"
+        },
+        "geometry": {
+          "discriminator": {
+            "mapping": {
+              "annulus": "#/$defs/Annulus",
+              "asset": "#/$defs/AssetRef",
+              "cylinder": "#/$defs/Cylinder",
+              "empty": "#/$defs/Empty",
+              "plane": "#/$defs/Plane",
+              "sphere": "#/$defs/Sphere"
+            },
+            "propertyName": "type"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Sphere"
+            },
+            {
+              "$ref": "#/$defs/Annulus"
+            },
+            {
+              "$ref": "#/$defs/Plane"
+            },
+            {
+              "$ref": "#/$defs/Cylinder"
+            },
+            {
+              "$ref": "#/$defs/Empty"
+            },
+            {
+              "$ref": "#/$defs/AssetRef"
+            }
+          ],
+          "title": "Geometry"
+        },
+        "material": {
+          "$ref": "#/$defs/Material"
+        },
+        "transform": {
+          "$ref": "#/$defs/Transform"
+        },
+        "visible": {
+          "default": true,
+          "title": "Visible",
+          "type": "boolean"
+        },
+        "cast_shadows": {
+          "default": true,
+          "title": "Cast Shadows",
+          "type": "boolean"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "geometry"
+      ],
+      "title": "Node",
+      "type": "object"
+    },
+    "Noise": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "noise",
+          "default": "noise",
+          "title": "Type",
+          "type": "string"
+        },
+        "colors": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Colors",
+          "type": "array"
+        },
+        "scale": {
+          "default": 1.0,
+          "title": "Scale",
+          "type": "number"
+        }
+      },
+      "required": [
+        "colors"
+      ],
+      "title": "Noise",
+      "type": "object"
+    },
+    "Plane": {
+      "additionalProperties": false,
+      "description": "Infinite ground plane y = 0 in local space.",
+      "properties": {
+        "type": {
+          "const": "plane",
+          "default": "plane",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "Plane",
+      "type": "object"
+    },
+    "Provenance": {
+      "additionalProperties": false,
+      "properties": {
+        "templates": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Templates",
+          "type": "array"
+        },
+        "source_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Source Ids",
+          "type": "array"
+        },
+        "claim_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Claim Ids",
+          "type": "array"
+        },
+        "generator_seed": {
+          "default": 0,
+          "title": "Generator Seed",
+          "type": "integer"
+        }
+      },
+      "title": "Provenance",
+      "type": "object"
+    },
+    "RadialBand": {
+      "additionalProperties": false,
+      "properties": {
+        "r0": {
+          "title": "R0",
+          "type": "number"
+        },
+        "r1": {
+          "title": "R1",
+          "type": "number"
+        },
+        "color": {
+          "title": "Color",
+          "type": "string"
+        },
+        "opacity": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Opacity",
+          "type": "number"
+        }
+      },
+      "required": [
+        "r0",
+        "r1",
+        "color",
+        "opacity"
+      ],
+      "title": "RadialBand",
+      "type": "object"
+    },
+    "RadialBands": {
+      "additionalProperties": false,
+      "description": "Generic radial pattern for annuli (rings, discs, targets, ...).",
+      "properties": {
+        "type": {
+          "const": "radial_bands",
+          "default": "radial_bands",
+          "title": "Type",
+          "type": "string"
+        },
+        "bands": {
+          "items": {
+            "$ref": "#/$defs/RadialBand"
+          },
+          "minItems": 1,
+          "title": "Bands",
+          "type": "array"
+        }
+      },
+      "required": [
+        "bands"
+      ],
+      "title": "RadialBands",
+      "type": "object"
+    },
+    "Sky": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "default": "gradient",
+          "enum": [
+            "color",
+            "gradient",
+            "starfield"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "zenith": {
+          "default": "#203060",
+          "title": "Zenith",
+          "type": "string"
+        },
+        "horizon": {
+          "default": "#8090b0",
+          "title": "Horizon",
+          "type": "string"
+        },
+        "star_density": {
+          "default": 0.0015,
+          "title": "Star Density",
+          "type": "number"
+        },
+        "ambient": {
+          "default": 0.08,
+          "title": "Ambient",
+          "type": "number"
+        }
+      },
+      "title": "Sky",
+      "type": "object"
+    },
+    "Sphere": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "sphere",
+          "default": "sphere",
+          "title": "Type",
+          "type": "string"
+        },
+        "radius": {
+          "exclusiveMinimum": 0,
+          "title": "Radius",
+          "type": "number"
+        },
+        "flattening": {
+          "default": 0.0,
+          "exclusiveMaximum": 1,
+          "minimum": 0,
+          "title": "Flattening",
+          "type": "number"
+        }
+      },
+      "required": [
+        "radius"
+      ],
+      "title": "Sphere",
+      "type": "object"
+    },
+    "Transform": {
+      "additionalProperties": false,
+      "properties": {
+        "translation": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Translation",
+          "type": "array"
+        },
+        "rotation_deg": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Rotation Deg",
+          "type": "array"
+        },
+        "scale": {
+          "default": 1.0,
+          "title": "Scale",
+          "type": "number"
+        }
+      },
+      "title": "Transform",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "uss_version": {
+      "default": "0.1.0",
+      "title": "Uss Version",
+      "type": "string"
+    },
+    "id": {
+      "title": "Id",
+      "type": "string"
+    },
+    "name": {
+      "default": "",
+      "title": "Name",
+      "type": "string"
+    },
+    "units": {
+      "default": "m",
+      "enum": [
+        "m",
+        "km",
+        "au",
+        "cm"
+      ],
+      "title": "Units",
+      "type": "string"
+    },
+    "meters_per_unit": {
+      "default": 1.0,
+      "title": "Meters Per Unit",
+      "type": "number"
+    },
+    "up_axis": {
+      "const": "Y",
+      "default": "Y",
+      "title": "Up Axis",
+      "type": "string"
+    },
+    "duration_s": {
+      "exclusiveMinimum": 0,
+      "title": "Duration S",
+      "type": "number"
+    },
+    "fps": {
+      "default": 24,
+      "exclusiveMinimum": 0,
+      "maximum": 240,
+      "title": "Fps",
+      "type": "integer"
+    },
+    "sky": {
+      "$ref": "#/$defs/Sky"
+    },
+    "nodes": {
+      "items": {
+        "$ref": "#/$defs/Node"
+      },
+      "title": "Nodes",
+      "type": "array"
+    },
+    "lights": {
+      "items": {
+        "$ref": "#/$defs/Light"
+      },
+      "title": "Lights",
+      "type": "array"
+    },
+    "cameras": {
+      "items": {
+        "$ref": "#/$defs/CameraSpec"
+      },
+      "minItems": 1,
+      "title": "Cameras",
+      "type": "array"
+    },
+    "active_camera": {
+      "default": "",
+      "title": "Active Camera",
+      "type": "string"
+    },
+    "animations": {
+      "items": {
+        "$ref": "#/$defs/AnimationChannel"
+      },
+      "title": "Animations",
+      "type": "array"
+    },
+    "audio": {
+      "items": {
+        "$ref": "#/$defs/AudioCue"
+      },
+      "title": "Audio",
+      "type": "array"
+    },
+    "provenance": {
+      "$ref": "#/$defs/Provenance"
+    },
+    "extensions": {
+      "additionalProperties": true,
+      "title": "Extensions",
+      "type": "object"
+    }
+  },
+  "required": [
+    "id",
+    "duration_s",
+    "cameras"
+  ],
+  "title": "Universal Scene Specification 0.1.0",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://immersive-ai-studio.local/schemas/uss-0.1.0.schema.json"
+}
