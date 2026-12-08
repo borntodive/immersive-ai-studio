@@ -1,0 +1,26 @@
+
+********
+Warning: flash-attn is not installed. Will only run the manual PyTorch version. Please install flash-attn for faster inference.
+********
+ 
+{
+  "backend": "runpod",
+  "paid": true,
+  "quality": "draft",
+  "frames": 549,
+  "fps": 24,
+  "deliveries": {
+    "flat_2d": {
+      "eur": 0.5385,
+      "width": 960,
+      "height": 540,
+      "eyes": 1,
+      "gpu_seconds": 1205.6
+    }
+  },
+  "total_eur": 0.5385,
+  "month_spent_eur": 1.5398,
+  "monthly_cap_eur": 30.0,
+  "production_budget_eur": 5.0,
+  "within_caps": true
+}
