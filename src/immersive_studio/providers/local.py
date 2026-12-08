@@ -11,6 +11,7 @@ import json
 import math
 import shutil
 import subprocess
+import sys
 import urllib.request
 import wave
 from pathlib import Path
@@ -376,7 +377,9 @@ class AceStepMusic(_Local):
         job.write_text(json.dumps({"root": str(self._root()), "caption": caption, "duration_s": gen,
                                    "seed": int(req.seed or 42), "out": str(raw)}))
         script = Path(__file__).resolve().parent.parent / "workers" / "ace_step_cli.py"
-        subprocess.run(["uv", "run", "python", str(script), str(job)], cwd=self._root(), check=True)
+        # ACE-Step logs to stdout: keep it off ours, which carries the CLI's JSON result
+        subprocess.run(["uv", "run", "python", str(script), str(job)], cwd=self._root(), check=True,
+                       stdout=sys.stderr)
         out = out_dir / f"music-{req.params.get('mood', 'score')}.wav"
         fade_at = max(0.0, dur - self.FADE_S)
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(raw), "-t", f"{dur:.3f}",

@@ -97,6 +97,7 @@ jobs:
             --deliveries "$DELIVERIES" --monthly-cap "$CAP" ${FPS:+--fps $FPS} \
             --estimate | tee estimate.json
       - name: Render on RunPod (paid)
+        id: render
         env:
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
         run: |
@@ -114,9 +115,11 @@ jobs:
           python tools/contact_sheet.py studio-data/runs contact.jpg > /dev/null || exit 0
           echo "CONTACT_B64_BEGIN"; base64 -w0 contact.jpg; echo; echo "CONTACT_B64_END"
       - name: Publish outputs to the renders branch
-        if: success()
+        if: always() && steps.render.outcome == 'success'
         run: |
-          RUN=$(python -c "import json;print(json.load(open('result.json'))['run_id'])")
+          # run id from the JSON result; fall back to the newest run dir so a paid render is never lost
+          RUN=$(python -c "import json,re;t=open('result.json').read();print(json.loads(t[t.index('{'):])['run_id'])" 2>/dev/null \
+                || ls -t studio-data/runs | head -1)
           mkdir -p /tmp/out/$RUN
           cp estimate.json result.json contact.jpg /tmp/out/$RUN/ 2>/dev/null || true
           cp studio-data/runs/$RUN/manifest.json studio-data/runs/$RUN/quality_report.md /tmp/out/$RUN/
