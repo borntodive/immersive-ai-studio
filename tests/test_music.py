@@ -24,6 +24,7 @@ from pathlib import Path
 assert sys.argv[1:3] == ["run", "python"], sys.argv
 job = json.loads(Path(sys.argv[4]).read_text())
 log = Path(job["root"]) / "calls.jsonl"
+print("ACE-Step chatter on stdout")
 with log.open("a") as f:
     f.write(json.dumps(job) + "\\n")
 out = Path(job["out"]); out.parent.mkdir(parents=True, exist_ok=True)
@@ -87,3 +88,16 @@ def test_real_ace_step_score(tmp_path):
     print("MIX_MP3_B64_BEGIN")
     print(base64.b64encode(mp3.read_bytes()).decode())
     print("MIX_MP3_B64_END")
+
+
+def test_relative_workdir_reaches_the_subprocess(tmp_path, fake_ace, monkeypatch):
+    monkeypatch.chdir(tmp_path)  # gpu-render uses a relative --workdir; ACE-Step runs with another cwd
+    res = Pipeline(make_config(Path("wd-rel"), deliveries=["flat_2d"])).run(load_brief(SATURN))
+    music = [e for e in res.manifest["providers"] if e["capability"] == "music"]
+    assert music and music[0]["provider"] == "local.ace_step_music"
+
+
+def test_ace_step_logs_stay_off_stdout(tmp_path, fake_ace, capfd):
+    Pipeline(make_config(tmp_path / "wd", deliveries=["flat_2d"])).run(load_brief(SATURN))
+    out, err = capfd.readouterr()
+    assert "ACE-Step chatter" not in out and "ACE-Step chatter" in err

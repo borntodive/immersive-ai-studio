@@ -1,0 +1,12 @@
+# Code baked into the RunPod GPU worker image. gpu-render refuses to spend if the deployed image
+# predates the last commit touching any of these; tests/test_worker_paths.py keeps the list honest.
+docker
+pyproject.toml
+src/immersive_studio/__init__.py
+src/immersive_studio/core/__init__.py
+src/immersive_studio/core/mathutil.py
+src/immersive_studio/core/scenegraph.py
+src/immersive_studio/core/uss.py
+src/immersive_studio/render
+src/immersive_studio/workers/__init__.py
+src/immersive_studio/workers/runpod_handler.py

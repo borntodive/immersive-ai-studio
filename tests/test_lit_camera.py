@@ -48,3 +48,16 @@ def test_push_in_shortens_distance(tmp_path):
     tgt = next(ch for ch in spec.animations if ch.path == "camera.target")
     d = [float(np.linalg.norm(np.subtract(p.value, q.value))) for p, q in zip(pos.keyframes, tgt.keyframes)]
     assert d[0] > d[7]  # first shot pushes in from 3.8 to 3.2 subject radii
+
+
+def test_saturn_rings_stay_in_frame(tmp_path):
+    res = Pipeline(make_config(tmp_path, deliveries=["flat_2d"])).run(load_brief(SATURN))
+    assert not [i for i in res.report.issues if i.code == "camera.subject_cropped"]
+
+
+def test_too_close_framing_is_flagged(tmp_path):
+    text = SATURN.read_text().replace("distance_factor: [2.5, 2.2]", "distance_factor: [1.6, 1.4]")
+    brief = tmp_path / "close.yaml"
+    brief.write_text(text)
+    res = Pipeline(make_config(tmp_path / "wd", deliveries=["flat_2d"])).run(load_brief(brief))
+    assert [i for i in res.report.issues if i.code == "camera.subject_cropped" and i.subject == "sc02-rings"]

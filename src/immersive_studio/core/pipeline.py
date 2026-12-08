@@ -429,6 +429,7 @@ class Pipeline:
         for spec in specs.values():
             issues += validators.camera_clearance(spec)
             issues += validators.subject_lighting(spec)
+            issues += validators.subject_framing(spec)
         issues += continuity.check_identity(prod, specs)
         issues += continuity.check_lighting(prod, specs)
         issues += continuity.check_temporal(prod, specs)
