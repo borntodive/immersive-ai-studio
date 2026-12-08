@@ -4,7 +4,7 @@ Run: `saturn-lotr-af55990a36`
 
 Result: **PASSED**
 
-Costs: run 0.46 EUR, month 2.00 / 30 EUR, paid providers on
+Costs: run 0.53 EUR, month 2.65 / 30 EUR, paid providers on
 
 | severity | code | subject | origin | message |
 |---|---|---|---|---|
