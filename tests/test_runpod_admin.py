@@ -122,3 +122,12 @@ def test_inventory_lists_names_and_ids_only():
     inv = admin.inventory()
     assert inv["endpoints"] == [{"id": "ser0", "name": "ias-gpu-worker -fb"}]
     assert "secret" not in json.dumps(inv)
+
+
+def test_template_image_reports_the_deployed_worker():
+    http = FakeAdmin()
+    admin = RunPodAdmin("k", http=http)
+    with pytest.raises(RunPodAdminError):
+        admin.template_image()
+    admin.deploy(image="ghcr.io/o/ias-gpu-worker:abc123", registry_user="o", registry_password=None)
+    assert admin.template_image() == "ghcr.io/o/ias-gpu-worker:abc123"
