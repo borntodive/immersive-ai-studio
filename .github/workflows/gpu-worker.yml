@@ -55,6 +55,7 @@ jobs:
           # read:packages token so RunPod can pull the private image (omit if the package is public)
           IAS_REGISTRY_PASSWORD: ${{ secrets.GHCR_PULL_TOKEN }}
         run: |
+          ias runpod list
           ias runpod deploy --image "$IMAGE:${{ github.sha }}" --pool "$POOL" \
             --max-workers "$MAXW" --registry-user "${{ github.repository_owner }}" | tee deploy.json
           EP=$(python -c "import json;print(json.load(open('deploy.json'))['endpoint_id'])")

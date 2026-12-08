@@ -31,8 +31,9 @@ class FakeAdmin:
         if path == "/billing/serverless":
             return {"metadata": {"totals": {"totalAmount": 3.25}}, "records": []}
         kind = path.strip("/").split("/")[0]
-        if method == "GET":
-            return {kind: self.db[kind]}
+        if method == "GET":  # real API shape: {"endpoints": [...], "pagination": {...}} for /serverless
+            return {("endpoints" if kind == "serverless" else kind): self.db[kind],
+                    "pagination": {"nextCursor": None, "hasNextPage": False}}
         if method == "POST":
             obj = {"id": f"{kind[:3]}{len(self.db[kind])}", **data}
             if kind == "serverless":  # RunPod appends a suffix to FlashBoot endpoint names
@@ -111,3 +112,12 @@ def test_estimate_is_a_free_dry_run(tmp_path):
     # estimating does not change the fingerprint of the real run (resume still works)
     assert pipe._fingerprint(load_brief(FOREST))[1] == _gpu_pipeline(
         tmp_path, http, external_spent_month_eur=4.0)._fingerprint(load_brief(FOREST))[1]
+
+
+def test_inventory_lists_names_and_ids_only():
+    http = FakeAdmin()
+    admin = RunPodAdmin("k", http=http)
+    admin.deploy(image="i:1", registry_user="o", registry_password="secret")
+    inv = admin.inventory()
+    assert inv["endpoints"] == [{"id": "ser0", "name": "ias-gpu-worker -fb"}]
+    assert "secret" not in json.dumps(inv)
