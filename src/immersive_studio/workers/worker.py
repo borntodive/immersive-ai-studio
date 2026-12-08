@@ -38,7 +38,8 @@ class Worker:
                 raise RuntimeError(f"backend {be.id} not available on worker {self.name}")
             res = be.render_frames(spec, projection=p["projection"], eyes=tuple(p["eyes"]), width=p["width"],
                                    height=p["height"], frames=p["frames"], out_dir=Path(p["out_dir"]),
-                                   supersample=int(p.get("supersample", 1)), quality=p.get("quality"))
+                                   supersample=int(p.get("supersample", 1)), quality=p.get("quality"),
+                                   textures=p.get("textures") or {})
             self.store.finish_job(job["id"], result=res)
         except Exception as exc:  # recorded, retried up to max_attempts
             log.exception("job %s failed", job["id"])

@@ -12,7 +12,7 @@ SATURN = ROOT / "productions" / "saturn.yaml"
 FOREST = ROOT / "productions" / "enchanted_forest.yaml"
 
 # tiny previews keep the suite fast; the code path is identical to full previews
-FAST = dict(preview_scale=0.1, render_fps=2, supersample=1)
+FAST = dict(preview_scale=0.1, render_fps=2, supersample=1, fetch_external_assets=False)
 
 
 def make_config(workdir: Path, **kw) -> StudioConfig:

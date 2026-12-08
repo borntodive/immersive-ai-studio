@@ -36,3 +36,18 @@ dominio, shot) e delega geometria e scambio a standard esistenti. Gli exporter `
 
 * 0.x: modifiche additive compatibili; campi nuovi opzionali.
 * 1.0: congelamento dopo P1 (character rig, materiali texture-based, Gaussian splat, lip sync).
+
+## Texture di riferimento (asset esterni con licenza)
+
+`Material.texture` (`TextureMap`) collega un'immagine a un materiale:
+
+* `equirect`: mappa longitudine/latitudine su una sfera (u = longitudine, v = latitudine);
+* `radial`: striscia orizzontale mappata dal raggio `r0` (sinistra) a `r1` (destra) su un anello, alpha = opacità.
+
+L'immagine non è mai nel documento: `asset_id` rimanda a un `ExternalAsset` dichiarato dal plugin
+(URL https, **licenza e credito obbligatori**, sha256 opzionale). La pipeline scarica e mette in cache
+l'asset, scrive nel USS lo `sha256` dell'immagine effettivamente usata, aggiunge `asset:<id>` alla
+provenienza, e produce `CREDITS.txt` e la sezione crediti del quality report. Se l'asset non è
+disponibile la texture viene tolta (fallback procedurale, warning `asset.unavailable`); una texture che
+rimanda a un asset non dichiarato è un errore (`asset.undeclared`). Le stesse convenzioni di mapping sono
+usate dal ray-caster di anteprima, da Blender e dal worker RunPod (che riceve le immagini nel job).

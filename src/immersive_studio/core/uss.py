@@ -120,6 +120,20 @@ class Noise(_M):
 Pattern = Annotated[Union[LatitudeBands, RadialBands, Checker, Noise], Field(discriminator="type")]
 
 
+class TextureMap(_M):
+    """Image texture bound to a material (resolved by the pipeline from an external asset).
+
+    ``equirect``: longitude/latitude map on a sphere (u = longitude, v = latitude).
+    ``radial``: horizontal strip mapped from radius r0 (left) to r1 (right) on an annulus,
+    alpha channel = opacity.
+    """
+    asset_id: str
+    mapping: Literal["equirect", "radial"]
+    r0: float = 0.0
+    r1: float = 1.0
+    sha256: str = ""  # content hash of the image actually used (filled by the pipeline)
+
+
 class Material(_M):
     base_color: str = "#bbbbbb"
     emissive: str = "#000000"
@@ -128,6 +142,7 @@ class Material(_M):
     opacity: float = Field(default=1.0, ge=0, le=1)
     pattern: Pattern | None = None
     texture_asset: str = ""  # optional generated/acquired texture (asset id)
+    texture: TextureMap | None = None  # overrides pattern colours (and alpha for radial maps)
 
 
 # --------------------------------------------------------------------------- nodes

@@ -47,17 +47,49 @@ def value_noise(p: np.ndarray) -> np.ndarray:
     return out
 
 
+# --------------------------------------------------------------------------- textures
+_TEX_CACHE: dict[str, np.ndarray] = {}
+
+
+def load_texture(path: str) -> np.ndarray:
+    """RGBA float image in linear light (alpha untouched), cached per path."""
+    if path not in _TEX_CACHE:
+        from PIL import Image
+        im = np.asarray(Image.open(path).convert("RGBA"), dtype=np.float32) / 255.0
+        im[..., :3] = im[..., :3] ** 2.2
+        _TEX_CACHE[path] = im
+    return _TEX_CACHE[path]
+
+
+def sample(img: np.ndarray, u: np.ndarray, v: np.ndarray) -> np.ndarray:
+    """Bilinear lookup; u wraps, v is clamped; v = 1 is the top row."""
+    H, W, _ = img.shape
+    x = (np.mod(u, 1.0)) * W - 0.5
+    y = (1.0 - np.clip(v, 0.0, 1.0)) * (H - 1)
+    x0 = np.floor(x).astype(int)
+    y0 = np.clip(np.floor(y).astype(int), 0, H - 1)
+    fx, fy = (x - x0)[:, None], (y - y0)[:, None]
+    x0m, x1m = x0 % W, (x0 + 1) % W
+    y1 = np.clip(y0 + 1, 0, H - 1)
+    top = img[y0, x0m] * (1 - fx) + img[y0, x1m] * fx
+    bot = img[y1, x0m] * (1 - fx) + img[y1, x1m] * fx
+    return top * (1 - fy) + bot * fy
+
+
 # --------------------------------------------------------------------------- primitives
 class Prim:
-    def __init__(self, node: Node, xf: WorldXf):
+    def __init__(self, node: Node, xf: WorldXf, textures: dict[str, str] | None = None):
         self.node, self.xf = node, xf
         g = node.geometry
         self.geom = Sphere(radius=g.bounds_radius) if isinstance(g, AssetRef) else g
+        tex = node.material.texture
+        path = (textures or {}).get(tex.asset_id) if tex else None
+        self.tex_img = load_texture(path) if path else None
         self.translucent = isinstance(self.geom, Annulus) and self._has_alpha()
 
     def _has_alpha(self) -> bool:
         m = self.node.material
-        if m.opacity < 1:
+        if m.opacity < 1 or (self.tex_img is not None and m.texture.mapping == "radial"):
             return True
         return isinstance(m.pattern, RadialBands) and any(b.opacity < 1 for b in m.pattern.bands)
 
@@ -190,6 +222,21 @@ class Prim:
         elif isinstance(pat, Noise):
             v = value_noise(pl * pat.scale)[:, None]
             col = hex_rgb(pat.colors[0]) * (1 - v) + hex_rgb(pat.colors[1]) * v
+        if self.tex_img is not None and n:
+            tex = m.texture
+            if tex.mapping == "equirect":  # same convention as blender_runtime (Blender local = x, -z, y)
+                rad = np.linalg.norm(pl, axis=1)
+                lat = np.arcsin(np.clip(pl[:, 1] / np.where(rad > 0, rad, 1), -1, 1))
+                lon = np.arctan2(-pl[:, 2], pl[:, 0])
+                rgba = sample(self.tex_img, lon / (2 * np.pi) + 0.5, lat / np.pi + 0.5)
+                col = rgba[:, :3]
+            else:  # radial strip: left = r0, right = r1
+                rr = np.hypot(pl[:, 0], pl[:, 2])
+                u = (rr - tex.r0) / max(tex.r1 - tex.r0, 1e-9)
+                inside = (u >= 0) & (u <= 1)
+                rgba = sample(self.tex_img, np.clip(u, 0, 0.9999), np.full(n, 0.5))
+                col = rgba[:, :3]
+                alpha = np.where(inside, rgba[:, 3] * m.opacity, 0.0)
         return col, alpha
 
 
@@ -197,12 +244,13 @@ class Prim:
 class PreviewRaycaster:
     id = "preview_raycast"
 
-    def render(self, spec: SceneSpec, rays: Rays) -> np.ndarray:
+    def render(self, spec: SceneSpec, rays: Rays, textures: dict[str, str] | None = None) -> np.ndarray:
         H, W, _ = rays.dirs.shape
         o = rays.origins.reshape(-1, 3)
         d = rays.dirs.reshape(-1, 3)
         xfs = world_transforms(spec)
-        prims = [Prim(n, xfs[n.id]) for n in spec.nodes if n.visible and not isinstance(n.geometry, Empty)]
+        prims = [Prim(n, xfs[n.id], textures) for n in spec.nodes
+                 if n.visible and not isinstance(n.geometry, Empty)]
         color = self._trace(spec, prims, o, d)
         color = color.reshape(H, W, 3)
         color[~rays.valid] = 0.0

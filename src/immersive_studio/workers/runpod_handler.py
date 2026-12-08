@@ -20,10 +20,18 @@ def handler(job: dict) -> dict:
     inp = job["input"]
     spec = SceneSpec.model_validate(inp["uss"])
     with tempfile.TemporaryDirectory() as tmp:
-        out = Path(tmp)
+        out = Path(tmp) / "out"
+        tex_dir = Path(tmp) / "textures"
+        tex_dir.mkdir()
+        textures = {}
+        for aid, t in (inp.get("textures_b64") or {}).items():
+            path = tex_dir / f"{aid}{Path(t['name']).suffix}"
+            path.write_bytes(base64.b64decode(t["b64"]))
+            textures[aid] = str(path)
         res = BlenderBackend().render_frames(
             spec, projection=inp["projection"], eyes=tuple(inp["eyes"]), width=inp["width"],
-            height=inp["height"], frames=inp["frames"], out_dir=out, quality=inp.get("quality"))
+            height=inp["height"], frames=inp["frames"], out_dir=out, quality=inp.get("quality"),
+            textures=textures)
         frames = {}
         for eye_dir in ("mono", "left", "right"):
             d = out / eye_dir

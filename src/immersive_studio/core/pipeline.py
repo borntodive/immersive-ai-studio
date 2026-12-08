@@ -36,6 +36,7 @@ from ..providers.local import default_providers
 from ..workers.worker import Worker
 from . import continuity, validators
 from .cinematography import node_position, plan_camera
+from .external_assets import AssetFetcher, AssetUnavailable, ExternalAsset
 from .costs import CostGuard, CostPolicy
 from .model import (ApprovalState, DeliveryFormat, Production, QualityIssue, QualityReport, Shot)
 from .plugins import PluginRegistry, TemplateContext, TemplateResult
@@ -68,6 +69,7 @@ class StudioConfig:
     # paid spend already incurred this month outside the local ledger (e.g. RunPod billing API);
     # not part of the run fingerprint
     external_spent_month_eur: float = 0.0
+    fetch_external_assets: bool = True  # download licensed reference assets (cached under workdir)
     provider_preferences: dict[str, list[str]] = field(default_factory=lambda: {
         "llm": ["local.template_llm"], "tts": ["local.system_tts", "local.placeholder_tts"]})
 
@@ -191,17 +193,20 @@ class Pipeline:
             sc.shots = [Shot(id=s["id"], name=s["id"], duration_s=s["duration_s"], description=s["description"],
                              metadata={"camera": s["camera"]}) for s in sp["shots"]]
 
-        # 2. compile scenes to USS
+        # 2. compile scenes to USS, then resolve licensed external assets (textures)
         specs: dict[str, SceneSpec] = {}
         uss_dir = run_dir / "uss"
-        for sc in prod.iter_scenes():
-            spec = self._compile_scene(prod, sc)
+        self._ext_assets: dict[str, ExternalAsset] = {}
+        compiled = [(sc, self._compile_scene(prod, sc)) for sc in prod.iter_scenes()]
+        self._resolve_assets([s for _, s in compiled])
+        for sc, spec in compiled:
             path = uss_dir / f"{sc.id}.uss.json"
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(spec.to_json())
             to_usda(spec, uss_dir / f"{sc.id}.usda")
             sc.uss_ref = str(path)
             specs[sc.id] = spec
+        self._last_specs = specs
         return specs
 
     def run(self, prod: Production) -> RunResult:
@@ -220,6 +225,7 @@ class Pipeline:
         specs = self._prepare(run_id, ctx, prod, run_dir)
 
         # 3. validation gate (schema, continuity, sources, plugin validators)
+        report.issues += self.asset_issues
         report.issues += self._validate(prod, specs)
         if not report.passed and not self.cfg.render_on_errors:
             self._write_report(run_dir, report, prod)
@@ -273,12 +279,49 @@ class Pipeline:
             "exports": {k: {"path": v, "sha256": file_sha256(v)} for k, v in exports.items()},
             "audio": {k: file_sha256(v) for k, v in audio.items() if k in ("master", "ambix")},
             "costs": cost, "stages": self.events, "providers": self.hub.log,
-            "seed": prod.style.seed, "config": cfg_fp,
+            "seed": prod.style.seed, "config": cfg_fp, "credits": self.credits,
         }
         (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, default=str))
-        self._write_report(run_dir, report, prod, cost)
+        self._write_report(run_dir, report, prod, cost, self.credits)
         self.store.set_run_status(run_id, "done" if report.passed else "done_with_errors")
         return RunResult(run_id, run_dir, report, manifest, exports, specs, list(self.events))
+
+    def _resolve_assets(self, specs: list[SceneSpec]) -> None:
+        """Fetch declared external assets; bind them to textures or fall back to procedural looks."""
+        self.asset_issues: list[QualityIssue] = []
+        self.texture_paths: dict[str, str] = {}
+        self.credits: list[dict[str, str]] = []
+        fetcher = AssetFetcher(self.cfg.workdir / "asset_cache", allow_network=self.cfg.fetch_external_assets)
+        resolved: dict[str, str] = {}  # asset id -> sha256
+        for aid, asset in sorted(self._ext_assets.items()):
+            try:
+                path, digest = fetcher.get(asset)
+            except AssetUnavailable as exc:
+                self.asset_issues.append(QualityIssue(
+                    severity="warning", code="asset.unavailable", subject=aid, origin="core.assets",
+                    message=f"reference asset not used, procedural fallback ({exc})"))
+                continue
+            resolved[aid] = digest
+            self.texture_paths[aid] = str(path)
+            self.credits.append({"asset": aid, "credit": asset.credit, "license": asset.license,
+                                 "source_url": asset.source_url or asset.url, "url": asset.url, "sha256": digest,
+                                 "notes": asset.notes})
+        for spec in specs:
+            for node in spec.nodes:
+                tex = node.material.texture
+                if tex is None:
+                    continue
+                if tex.asset_id in resolved:
+                    tex.sha256 = resolved[tex.asset_id]
+                else:  # undeclared or unavailable: never render an untracked image
+                    if tex.asset_id not in self._ext_assets:
+                        self.asset_issues.append(QualityIssue(
+                            severity="error", code="asset.undeclared", subject=tex.asset_id, origin=node.id,
+                            message="texture references an asset without declared licence/provenance"))
+                    node.material.texture = None
+            spec.provenance.source_ids += [f"asset:{a}" for a in sorted(resolved)
+                                           if any(n.material.texture and n.material.texture.asset_id == a
+                                                  for n in spec.nodes)]
 
     def _fps(self, prod: Production) -> int:
         return self.cfg.render_fps or prod.fps
@@ -315,6 +358,8 @@ class Pipeline:
             tctx = TemplateContext(prod, sc.id, entity_id, continuity_id, prod.style.seed, dur)
             res = self.registry.template(template)(dict(params), tctx)
             self._apply(spec, res, template, entity_id)
+            for a in res.external_assets:
+                self._ext_assets[a.id] = a
             if res.suggested_camera:
                 suggested.update(res.suggested_camera)
             if res.audio_anchor:
@@ -488,6 +533,8 @@ class Pipeline:
                 "uss_path": str(uss_path), "projection": prof.projection, "eyes": list(prof.eyes),
                 "width": prof.eye_width, "height": prof.eye_height, "frames": frames, "fps": fps,
                 "out_dir": str(out_dir), "backend": bid, "quality": q,
+                "textures": {n.material.texture.asset_id: self.texture_paths[n.material.texture.asset_id]
+                             for n in spec.nodes if n.material.texture},
                 "supersample": self.cfg.supersample if bid == "preview_raycast" else 1})
             job_ids.append(jid)
             scene_dirs.append(out_dir)
@@ -534,7 +581,8 @@ class Pipeline:
         return issues
 
     # ------------------------------------------------------------------ report
-    def _write_report(self, run_dir: Path, report: QualityReport, prod: Production, cost: dict | None = None):
+    def _write_report(self, run_dir: Path, report: QualityReport, prod: Production, cost: dict | None = None,
+                      credits: list[dict] | None = None):
         (run_dir / "quality_report.json").write_text(report.model_dump_json(indent=2))
         lines = [f"# Quality report: {prod.name}", "", f"Run: `{report.run_id}`", "",
                  f"Result: **{'PASSED' if report.passed else 'FAILED'}**", ""]
@@ -544,4 +592,10 @@ class Pipeline:
         lines += ["| severity | code | subject | origin | message |", "|---|---|---|---|---|"]
         for i in report.issues:
             lines.append(f"| {i.severity} | {i.code} | {i.subject} | {i.origin} | {i.message} |")
+        if credits:
+            lines += ["", "## Credits (reference assets)", ""]
+            lines += [f"- {c['credit']} ({c['license']}) <{c['source_url']}> sha256 `{c['sha256'][:12]}`"
+                      + (f" - {c['notes']}" if c.get("notes") else "") for c in credits]
+            (run_dir / "CREDITS.txt").write_text("\n".join(f"{c['credit']} - {c['license']} - {c['source_url']}"
+                                                         for c in credits) + "\n")
         (run_dir / "quality_report.md").write_text("\n".join(lines) + "\n")

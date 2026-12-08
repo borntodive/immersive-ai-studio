@@ -4,6 +4,7 @@ Sources: NASA NSSDCA planetary fact sheets (public domain, US Government work).
 """
 from __future__ import annotations
 
+from immersive_studio.core.external_assets import ExternalAsset
 from immersive_studio.core.model import FactualClaim, ReferenceSource
 
 SOURCES = [
@@ -56,3 +57,26 @@ CLAIMS = [
     FactualClaim(id="saturn.titan_radius", statement="Titan's radius is about 2,575 km.",
                  value=2574.7, unit="km", source_ids=["nssdc-saturn-moons"], verified=True),
 ]
+
+
+# --------------------------------------------------------------------------- reference textures
+# Image maps used instead of procedural looks when available. Every entry carries an explicit
+# licence and credit (rendered in the end credits); the pipeline refuses unlicensed images.
+# Solar System Scope maps are CC BY 4.0 and derived from NASA mission imagery (Cassini for Saturn).
+_SSS = "https://www.solarsystemscope.com/textures/download/"
+_SSS_PAGE = "https://www.solarsystemscope.com/textures/"
+_SSS_CREDIT = "Solar System Scope (INOVE), based on NASA/JPL mission imagery"
+
+TEXTURES = {
+    "saturn": {
+        "globe": {res: ExternalAsset(id=f"saturn-globe-{res}", url=f"{_SSS}{res}_saturn.jpg", license="CC BY 4.0",
+                                     credit=_SSS_CREDIT, source_url=_SSS_PAGE,
+                                     notes="equirectangular colour map")
+                  for res in ("2k", "8k")},
+        "rings": ExternalAsset(id="saturn-rings", url=f"{_SSS}2k_saturn_ring_alpha.png", license="CC BY 4.0",
+                               credit=_SSS_CREDIT, source_url=_SSS_PAGE,
+                               notes="radial colour + opacity strip; mapped C-ring inner edge to A-ring outer edge"),
+        # radial extent the ring strip is mapped to (km): C-ring inner edge -> A-ring outer edge
+        "rings_extent_km": (74658.0, 136775.0),
+    }
+}

@@ -36,10 +36,16 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg libgl1 libegl1 libxrender1 libxi6 libxkbcommon0 libsm6 libxxf86vm1 libxfixes3
       - name: Install with bpy
         run: pip install -e ".[dev]" "bpy==5.3.0"
-      - name: Blender render tests
-        run: pytest -q -k "real_blender" -rs
+      - name: Blender render tests (incl. real licensed reference textures)
+        run: pytest -q -s -k "real_blender or real_reference" -rs
         env:
           IAS_ARTIFACTS: ${{ github.workspace }}/blender-frames
+          IAS_FETCH_REAL_ASSETS: "1"
+      - name: Reference textures before/after (base64 JPEG in the log)
+        if: always()
+        run: |
+          python tools/compare_sheet.py blender-frames/reference-textures /tmp/reftex.jpg || exit 0
+          echo "REFTEX_B64_BEGIN"; base64 -w0 /tmp/reftex.jpg; echo; echo "REFTEX_B64_END"
       - name: Contact sheet (base64 JPEG in the log, for remote review)
         if: always()
         run: python tools/contact_sheet.py blender-frames blender-frames/contact.jpg && echo "CONTACT_B64_BEGIN" && base64 -w0 blender-frames/contact.jpg && echo && echo "CONTACT_B64_END"

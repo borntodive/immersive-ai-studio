@@ -19,6 +19,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol, runtime_checkable
 
+from .external_assets import ExternalAsset
 from .model import FactualClaim, Production, QualityIssue, ReferenceSource
 from .uss import AnimationChannel, Light, Node, SceneSpec
 
@@ -39,6 +40,7 @@ class TemplateResult:
     source_ids: list[str] = field(default_factory=list)
     suggested_camera: dict[str, Any] | None = None  # {"fov_deg":..., "ipd":..., "ipd_note":...}
     audio_anchor: tuple[float, float, float] | None = None  # spatial audio position for this entity
+    external_assets: list[ExternalAsset] = field(default_factory=list)  # licensed reference assets
 
 
 @dataclass

@@ -161,7 +161,11 @@ def test_blender_job_and_runtime_are_well_formed(tmp_path, scene):
 
 
 def test_handler_packages_frames(monkeypatch, scene):
-    def fake_render(self, spec, *, projection, eyes, width, height, frames, out_dir, supersample=1, quality=None):
+    seen = {}
+
+    def fake_render(self, spec, *, projection, eyes, width, height, frames, out_dir, supersample=1, quality=None,
+                    textures=None):
+        seen.update({k: Path(v).read_bytes() for k, v in (textures or {}).items()})
         for e in eyes:
             d = Path(out_dir) / {0: "mono", -1: "left", 1: "right"}[e]
             d.mkdir(parents=True, exist_ok=True)
@@ -171,8 +175,10 @@ def test_handler_packages_frames(monkeypatch, scene):
     monkeypatch.setattr(BlenderBackend, "render_frames", fake_render)
     job = BlenderBackend.job(scene, projection="perspective", eyes=(0,), width=8, height=8, frames=[3, 4],
                              out_dir="/tmp/x", quality={})
+    job["textures_b64"] = {"tex-a": {"name": "a.png", "b64": _png(4, 2)}}
     out = runpod_handler.handler({"input": job})
     assert sorted(out["frames"]["mono"]) == ["00003.png", "00004.png"]
+    assert seen["tex-a"] == base64.b64decode(_png(4, 2))  # images arrive on the worker as files
 
 
 HAS_BLENDER = bool(shutil.which("blender")) or importlib.util.find_spec("bpy") is not None
