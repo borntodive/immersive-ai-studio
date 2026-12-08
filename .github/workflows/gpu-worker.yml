@@ -61,7 +61,7 @@ jobs:
           echo "Endpoint: $EP"
           # /health is free (no job is run)
           sleep 20
-          curl -fsS -H "authorization: $RUNPOD_API_KEY" "https://api.runpod.ai/v2/$EP/health" || echo "health not ready yet"
+          ias runpod health
           {
             echo "### RunPod endpoint"; echo '```json'; cat deploy.json; echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
