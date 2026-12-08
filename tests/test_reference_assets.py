@@ -177,3 +177,14 @@ def test_real_reference_textures_render(tmp_path):
     a = np.asarray(Image.open(root / "preview-textured" / "mono" / "00000.png"), float)
     b = np.asarray(Image.open(root / "preview-procedural" / "mono" / "00000.png"), float)
     assert np.abs(a - b).mean() > 1.0  # the reference maps visibly change the look
+
+
+def test_shipped_mirrors_match_their_pins(tmp_path):
+    """Every mirrored reference asset is present, licensed and matches its pinned sha256 (offline)."""
+    from immersive_studio.core.plugins import PluginRegistry
+    reg = PluginRegistry().discover()
+    assets = [a for pid in reg.ids for a in reg.get(pid).reference_assets()]
+    assert assets
+    for a in assets:
+        assert a.sha256 and Path(a.mirror_path).is_file(), a.id
+        AssetFetcher(tmp_path / "c", allow_network=False).get(a)  # raises on mismatch
