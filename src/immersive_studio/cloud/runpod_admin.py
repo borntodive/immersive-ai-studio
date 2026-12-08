@@ -100,6 +100,13 @@ class RunPodAdmin:
             raise RunPodAdminError(f"no serverless endpoint named {name!r}; run `ias runpod deploy` first")
         return found["id"]
 
+    def template_image(self, name: str = "ias-gpu-worker") -> str:
+        """Image reference the endpoint's template currently runs (e.g. ghcr.io/o/ias-gpu-worker:<sha>)."""
+        found = self._find("/templates", "templates", name)
+        if not found:
+            raise RunPodAdminError(f"no template named {name!r}; run `ias runpod deploy` first")
+        return found.get("imageName") or found.get("image") or ""
+
     def inventory(self) -> dict:
         """Names and ids of the account's endpoints and templates (no secrets)."""
         return {"endpoints": [{"id": x.get("id"), "name": x.get("name")}
