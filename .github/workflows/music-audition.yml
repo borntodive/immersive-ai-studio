@@ -20,14 +20,14 @@ jobs:
         with:
           python-version: "3.11"
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
-      - name: Install ACE-Step 1.5 (CPU torch)
+      - name: Install ACE-Step 1.5 (uv)
         run: |
           git clone --depth 1 https://github.com/ace-step/ACE-Step-1.5 ace
-          pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
-          pip install -e ./ace
+          pip install uv
+          cd ace && uv sync  # documented install (resolves its local nano-vllm source)
       - name: Generate
         run: |
-          cd ace && python ../tools/music_audition.py "$PWD" ../music-out 40
+          cd ace && uv run python ../tools/music_audition.py "$PWD" ../music-out 40
       - name: Sample (base64 MP3 in the log)
         run: |
           f=music-out/saturno-musica-ace-step.mp3
