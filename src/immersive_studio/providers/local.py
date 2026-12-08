@@ -171,6 +171,12 @@ class Qwen3TTS(_Local):
         self._base = None
         self._prompts: dict[str, object] = {}
 
+    def release(self) -> None:
+        """Drop the loaded model (several GB) once the voices are done."""
+        import gc
+        self._base, self._prompts = None, {}
+        gc.collect()
+
     def available(self) -> bool:
         import importlib.util
         import os

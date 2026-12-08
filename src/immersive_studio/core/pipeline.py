@@ -510,6 +510,8 @@ class Pipeline:
             offset += specs[sc.id].duration_s
         total = offset
         music = prod.metadata.get("music") or {}
+        for p in self.hub.providers(Capability.TTS):  # voices done: free model memory before the music model
+            getattr(p, "release", lambda: None)()
         if music:
             req = ProviderRequest(Capability.MUSIC, seed=prod.style.seed, out_dir=audio_dir / "music",
                                   params={"mood": music.get("mood", "calm"), "duration_s": total,

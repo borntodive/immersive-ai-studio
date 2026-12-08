@@ -55,6 +55,10 @@ jobs:
         with:
           python-version: "3.12"
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng sox libsox-fmt-all
+      - name: Free runner disk (ACE-Step + Qwen weights and two torch builds need ~25 GB)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
       - name: Install ACE-Step 1.5 music (own uv environment, runs on CPU, free)
         run: |
           pip install uv
