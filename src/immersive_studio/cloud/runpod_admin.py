@@ -24,7 +24,8 @@ class RunPodAdminError(RuntimeError):
 
 
 def _urllib(method: str, url: str, headers: dict, body: bytes | None) -> Any:
-    req = urllib.request.Request(url, data=body, method=method, headers=headers)
+    from ..render.runpod import UA
+    req = urllib.request.Request(url, data=body, method=method, headers={"user-agent": UA, **headers})
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
             raw = r.read()

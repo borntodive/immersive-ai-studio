@@ -17,6 +17,7 @@ import base64
 import json
 import os
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any, Callable
@@ -28,14 +29,21 @@ API = "https://api.runpod.ai/v2"
 TERMINAL_FAIL = {"FAILED", "CANCELLED", "TIMED_OUT", "ERROR"}
 
 
-def _urllib_http(method: str, url: str, headers: dict, body: bytes | None) -> dict:
-    req = urllib.request.Request(url, data=body, method=method, headers=headers)
-    with urllib.request.urlopen(req, timeout=120) as r:
-        return json.loads(r.read() or b"{}")
+UA = "immersive-ai-studio/0.1 (+https://github.com/borntodive/immersive-ai-studio)"
 
 
 class RunPodError(RuntimeError):
     pass
+
+
+def _urllib_http(method: str, url: str, headers: dict, body: bytes | None) -> dict:
+    # explicit User-Agent: the default "Python-urllib" one is refused by some CDN edges
+    req = urllib.request.Request(url, data=body, method=method, headers={"user-agent": UA, **headers})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            return json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as exc:
+        raise RunPodError(f"{method} {url} -> {exc.code}: {exc.read()[:300]!r}") from None
 
 
 class RunPodBackend:
