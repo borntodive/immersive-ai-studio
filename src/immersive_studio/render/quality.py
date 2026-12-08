@@ -30,7 +30,8 @@ class QualityProfile:
 
 PROFILES: dict[str, QualityProfile] = {
     "preview": QualityProfile("preview", "preview_raycast", 1.0, supersample=2, crf=23),
-    "draft": QualityProfile("draft", "blender", 2.0, samples=32, denoise=True, max_bounces=4, crf=20),
+    "draft": QualityProfile("draft", "blender", 2.0, samples=32, denoise=True, motion_blur=True, max_bounces=4,
+                           crf=18),
     "cinematic": QualityProfile("cinematic", "blender", 4.0, samples=512, denoise=True, motion_blur=True,
                                 adaptive_threshold=0.005, max_bounces=12, crf=16, requires_approval=True),
 }
