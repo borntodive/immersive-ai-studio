@@ -21,6 +21,8 @@ dependencies = [
 dev = ["pytest>=8", "mypy>=1.8"]
 # neural TTS (Kokoro-82M, Apache-2.0); install torch CPU wheels first to keep it small
 tts = ["kokoro>=0.9.4", "soundfile>=0.12"]
+# Qwen3-TTS 1.7B (Apache-2.0): default narration voice (designed in words, then cloned per line)
+qwen = ["qwen-tts", "soundfile>=0.12"]
 
 [project.scripts]
 ias = "immersive_studio.cli:main"
