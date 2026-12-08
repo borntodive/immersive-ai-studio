@@ -15,6 +15,9 @@ permissions:
   contents: read
   packages: write
 concurrency: gpu-worker
+defaults:
+  run:
+    shell: bash  # bash -eo pipefail: a failing command piped into tee fails the step
 jobs:
   build-deploy:
     runs-on: ubuntu-latest

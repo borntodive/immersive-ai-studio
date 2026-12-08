@@ -27,6 +27,9 @@ on:
 permissions:
   contents: write
 concurrency: gpu-render
+defaults:
+  run:
+    shell: bash  # bash -eo pipefail: a failing command piped into tee fails the step
 jobs:
   render:
     runs-on: ubuntu-latest
