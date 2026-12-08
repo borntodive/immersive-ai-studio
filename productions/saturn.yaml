@@ -29,10 +29,10 @@ scenes:
     shots:
       - description: establishing orbit, high above the ring plane
         weight: 2
-        camera: {type: orbit, subject: env-saturn/saturn/rings, distance_factor: 3.4, azimuth_deg: [-50, -20], elevation_deg: [32, 24], fov_deg: 40}
+        camera: {type: orbit, subject: env-saturn/saturn/rings, azimuth_ref: key_light, distance_factor: [3.8, 3.2], azimuth_deg: [-30, 0], elevation_deg: [30, 22], fov_deg: 40}
       - description: closer, sun-lit side
         weight: 1
-        camera: {type: orbit, subject: env-saturn/saturn/rings, distance_factor: 2.4, azimuth_deg: [-10, 5], elevation_deg: [18, 15]}
+        camera: {type: orbit, subject: env-saturn/saturn/rings, azimuth_ref: key_light, distance_factor: [2.6, 2.2], azimuth_deg: [15, 35], elevation_deg: [18, 14]}
   - id: sc02-rings
     name: The rings
     environment: env-saturn
@@ -44,4 +44,4 @@ scenes:
         claims: [saturn.main_rings_extent]
     shots:
       - description: grazing the ring plane
-        camera: {type: orbit, subject: env-saturn/saturn/rings, distance_factor: 1.7, azimuth_deg: [20, 55], elevation_deg: [9, 5], fov_deg: 45}
+        camera: {type: orbit, subject: env-saturn/saturn/rings, azimuth_ref: key_light, distance_factor: [1.9, 1.6], azimuth_deg: [-15, 30], elevation_deg: [9, 5], fov_deg: 45}

@@ -6,7 +6,11 @@ same vocabulary works for a planet 60,000 km wide and a forest sprite 1 m tall.
   static: {type: static, position, target}
   dolly:  {type: dolly, from, to, target}               (absolute coords or node ids)
   orbit:  {type: orbit, subject, distance_factor | distance, azimuth_deg: [a0, a1],
-           elevation_deg: [e0, e1], fov_deg}
+           elevation_deg: [e0, e1], fov_deg, azimuth_ref: world | key_light}
+          distance_factor / distance may be a pair [start, end] for a push-in or pull-out.
+          azimuth_ref key_light measures azimuth from the key light's side (0 = camera beside the
+          light, subject fully lit; 90 = half lit; 180 = backlit), so a move stays on the lit side
+          whatever direction the scene's light comes from.
   follow: {type: follow, subject, offset: [x,y,z], look_offset: [x,y,z]}
 """
 from __future__ import annotations
@@ -58,6 +62,21 @@ def _resolve(spec: SceneSpec, v: Any, t: float) -> np.ndarray:
     return np.asarray(v, float)
 
 
+def key_light_azimuth_deg(spec: SceneSpec) -> float:
+    """Azimuth (same convention as orbit moves) of the side the first directional light shines from."""
+    light = next((li for li in spec.lights if li.type == "directional"), None)
+    if light is None:
+        return 0.0
+    src = -np.asarray(light.direction, float)
+    return math.degrees(math.atan2(src[0], src[2]))
+
+
+def _lerp_pair(v: Any, u: float) -> float:
+    if isinstance(v, (list, tuple)):
+        return float(np.interp(u, [0, 1], v))
+    return float(v)
+
+
 def plan_camera(spec: SceneSpec, cam_id: str, shots: list[dict[str, Any]], samples_per_shot: int = 8) -> list[AnimationChannel]:
     """Return camera.position / camera.target channels covering all shots back to back."""
     pos_k: list[Keyframe] = []
@@ -74,8 +93,12 @@ def plan_camera(spec: SceneSpec, cam_id: str, shots: list[dict[str, Any]], sampl
             if kind == "orbit":
                 subj = mv["subject"]
                 c = node_position(spec, subj, t)
-                dist = mv.get("distance") or mv.get("distance_factor", 3.0) * node_extent(spec, subj)
-                az = math.radians(np.interp(u, [0, 1], mv.get("azimuth_deg", [0, 30])))
+                if mv.get("distance") is not None:
+                    dist = _lerp_pair(mv["distance"], u)
+                else:
+                    dist = _lerp_pair(mv.get("distance_factor", 3.0), u) * node_extent(spec, subj)
+                ref = key_light_azimuth_deg(spec) if mv.get("azimuth_ref") == "key_light" else 0.0
+                az = math.radians(ref + np.interp(u, [0, 1], mv.get("azimuth_deg", [0, 30])))
                 el = math.radians(np.interp(u, [0, 1], mv.get("elevation_deg", [10, 10])))
                 p = c + dist * np.array([math.cos(el) * math.sin(az), math.sin(el), math.cos(el) * math.cos(az)])
                 tg = c + np.asarray(mv.get("look_offset", [0, 0, 0]), float)

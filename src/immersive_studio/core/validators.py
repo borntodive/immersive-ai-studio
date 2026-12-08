@@ -32,3 +32,30 @@ def camera_clearance(spec: SceneSpec, samples: int = 12) -> list[QualityIssue]:
                                            message=f"camera is inside '{n.id}'"))
                 return issues
     return issues
+
+
+def subject_lighting(spec: SceneSpec, samples: int = 16, max_phase_deg: float = 110.0) -> list[QualityIssue]:
+    """Warn when the camera spends most of a scene looking at the unlit side of what it frames.
+
+    Phase angle = angle between (target -> camera) and (target -> key light). Above ~110 degrees
+    the framed subject is a thin crescent or a silhouette: fine as an intentional beat, but not
+    for most of a scene.
+    """
+    light = next((li for li in spec.lights if li.type == "directional"), None)
+    if light is None or spec.duration_s <= 0:
+        return []
+    src = -np.asarray(light.direction, float)
+    src /= max(1e-9, float(np.linalg.norm(src)))
+    dark = 0
+    for k in range(samples):
+        s = evaluate(spec, spec.duration_s * (k + 0.5) / samples)
+        cam = next(c for c in s.cameras if c.id == s.active_camera)
+        v = np.asarray(cam.position, float) - np.asarray(cam.target, float)
+        n = float(np.linalg.norm(v))
+        if n > 0 and np.degrees(np.arccos(np.clip(float(v @ src) / n, -1, 1))) > max_phase_deg:
+            dark += 1
+    if dark > samples // 2:
+        return [QualityIssue(severity="warning", code="camera.subject_unlit", subject=spec.id,
+                             message=f"camera looks at the unlit side for {100 * dark // samples}% of the scene "
+                                     f"(phase angle > {max_phase_deg:.0f} deg); use azimuth_ref: key_light")]
+    return []
