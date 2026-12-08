@@ -40,6 +40,7 @@ from .external_assets import AssetFetcher, AssetUnavailable, ExternalAsset
 from .costs import CostGuard, CostPolicy
 from .model import (ApprovalState, DeliveryFormat, Production, QualityIssue, QualityReport, Shot)
 from .plugins import PluginRegistry, TemplateContext, TemplateResult
+from .speech_text import normalize_for_speech
 from .store import Store, file_sha256, stable_hash
 from .uss import AudioCue, CameraSpec, Light, Provenance, SceneSpec, Sky, json_schema, sample_channel
 
@@ -471,10 +472,11 @@ class Pipeline:
     def _tts(self, run_id, ctx, prod: Production, clip_id: str, text: str, voice_id: str, run_dir: Path) -> str:
         identity = prod.metadata.get("voices", {}).get(voice_id, voice_id)
         engine = self.hub.select(Capability.TTS).id  # part of the cache key: a new voice engine re-renders
-        req = ProviderRequest(Capability.TTS, prompt=text, seed=prod.style.seed, identity=identity,
+        spoken = normalize_for_speech(text, prod.metadata.get("language", "en"))  # digits read in the right language
+        req = ProviderRequest(Capability.TTS, prompt=spoken, seed=prod.style.seed, identity=identity,
                               out_dir=run_dir / "audio" / "voice",
                               params={"clip_id": clip_id, "language": prod.metadata.get("language", "en")})
-        return self._stage(run_id, f"tts:{clip_id}", {"text": text, "voice": identity, "engine": engine},
+        return self._stage(run_id, f"tts:{clip_id}", {"text": spoken, "voice": identity, "engine": engine},
                            lambda: {"path": str(self.hub.call(ctx, req).outputs[0])},
                            valid=self._files_exist("path"))["path"]
 

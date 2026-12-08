@@ -148,6 +148,9 @@ def test_pipeline_narrates_with_qwen_design_then_clone(tmp_path, monkeypatch):
     assert log["prompts"] == 1 and len({c[1] for c in log["clone"]}) == 1
     assert len(log["clone"]) == len(tts) and {c[0] for c in log["clone"]} == {"Italian"}
     assert not any(i.code == "audio.narration_overrun" for i in res.report.issues)
+    # numbers and lone letters reach the voice as Italian words (subtitles keep the digits)
+    spoken = " ".join(c[2] for c in log["clone"])
+    assert not any(ch.isdigit() for ch in spoken) and "sessantamila" in spoken and "anello bi" in spoken
 
 
 @pytest.mark.skipif(os.environ.get("IAS_REAL_QWEN") != "1", reason="real Qwen3-TTS model (audio workflow only)")

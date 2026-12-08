@@ -86,7 +86,9 @@ def plan_camera(spec: SceneSpec, cam_id: str, shots: list[dict[str, Any]], sampl
         mv = shot.get("camera") or {"type": "static"}
         dur = float(shot["duration_s"])
         kind = mv.get("type", "static")
-        n = samples_per_shot if kind in ("orbit", "follow") else 2
+        # dense keys (>= 6 per second) so linear interpolation follows the orbit arc without
+        # visible changes of speed or direction between keys
+        n = max(samples_per_shot, math.ceil(dur * 6) + 1) if kind in ("orbit", "follow") else 2
         for i in range(n):
             u = i / (n - 1)
             t = t0 + u * dur * (0.999 if i == n - 1 else 1)
