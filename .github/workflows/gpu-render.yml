@@ -31,11 +31,19 @@ jobs:
   render:
     runs-on: ubuntu-latest
     timeout-minutes: 240
+    # inputs go through env, never interpolated into shell code
+    env:
+      BRIEF: ${{ inputs.brief }}
+      QUALITY: ${{ inputs.quality }}
+      DELIVERIES: ${{ inputs.deliveries }}
+      FPS: ${{ inputs.fps }}
+      CAP: ${{ inputs.monthly_cap }}
+      CONFIRM: ${{ inputs.confirm }}
     steps:
       - name: Spend confirmation
         run: |
-          test "${{ inputs.confirm }}" = "SPEND" || { echo "::error::confirm must be SPEND"; exit 1; }
-          python3 -c "import sys; sys.exit(0 if float('${{ inputs.monthly_cap }}') <= 100 else 1)" \
+          test "$CONFIRM" = "SPEND" || { echo "::error::confirm must be SPEND"; exit 1; }
+          python3 -c "import os,sys; sys.exit(0 if 0 < float(os.environ['CAP']) <= 100 else 1)" \
             || { echo "::error::monthly cap above 100 EUR"; exit 1; }
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -50,17 +58,15 @@ jobs:
           export IAS_RUNPOD_EUR_PER_S=$(ias runpod price | python -c "import json,sys;print(json.load(sys.stdin)['usd_per_s'])")
           echo "IAS_RUNPOD_EUR_PER_S=$IAS_RUNPOD_EUR_PER_S" >> "$GITHUB_ENV"
           echo "IAS_RUNPOD_ENDPOINT=$(ias runpod endpoint)" >> "$GITHUB_ENV"
-          FPS=${{ inputs.fps }}
-          ias run "${{ inputs.brief }}" --workdir studio-data --quality "${{ inputs.quality }}" --gpu runpod \
-            --deliveries "${{ inputs.deliveries }}" --monthly-cap "${{ inputs.monthly_cap }}" ${FPS:+--fps $FPS} \
+          ias run "$BRIEF" --workdir studio-data --quality "$QUALITY" --gpu runpod \
+            --deliveries "$DELIVERIES" --monthly-cap "$CAP" ${FPS:+--fps $FPS} \
             --estimate | tee estimate.json
       - name: Render on RunPod (paid)
         env:
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
         run: |
-          FPS=${{ inputs.fps }}
-          ias run "${{ inputs.brief }}" --workdir studio-data --quality "${{ inputs.quality }}" --gpu runpod \
-            --allow-paid --deliveries "${{ inputs.deliveries }}" --monthly-cap "${{ inputs.monthly_cap }}" \
+          ias run "$BRIEF" --workdir studio-data --quality "$QUALITY" --gpu runpod \
+            --allow-paid --deliveries "$DELIVERIES" --monthly-cap "$CAP" \
             ${FPS:+--fps $FPS} | tee result.json
       - name: Spend after run
         if: always()
