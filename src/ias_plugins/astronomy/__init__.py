@@ -14,9 +14,9 @@ from typing import Any
 from immersive_studio.core.model import Production, QualityIssue
 from immersive_studio.core.plugins import BasePlugin, ProductionPreset, TemplateContext, TemplateResult
 from immersive_studio.core.uss import (Annulus, AnimationChannel, Empty, Keyframe, LatitudeBands, Light, Material,
-                                       Node, RadialBand, RadialBands, SceneSpec, Sphere, Transform)
+                                       Node, RadialBand, RadialBands, SceneSpec, Sphere, TextureMap, Transform)
 
-from .data import BODIES, CLAIMS, SOURCES
+from .data import BODIES, CLAIMS, SOURCES, TEXTURES
 
 TOL = 0.005  # 0.5 % relative tolerance against reference values
 
@@ -44,6 +44,18 @@ def planetary_system(params: dict[str, Any], ctx: TemplateContext) -> TemplateRe
         nodes.append(Node(id=f"{rid}/{key}/rings", name=f"{key} rings", kind="subject", continuity_id=cid,
                           parent=f"{rid}/{key}", geometry=Annulus(inner_radius=inner, outer_radius=outer),
                           material=Material(base_color="#cbb991", roughness=1.0, pattern=RadialBands(bands=bands))))
+    # reference imagery (licensed, tracked); procedural patterns stay as the fallback look
+    assets = []
+    tex = TEXTURES.get(key) if params.get("reference_textures", True) else None
+    if tex:
+        res = str(params.get("texture_resolution", "2k"))
+        globe = tex["globe"].get(res) or tex["globe"]["2k"]
+        nodes[2].material.texture = TextureMap(asset_id=globe.id, mapping="equirect")
+        assets.append(globe)
+        if len(nodes) > 3 and "rings" in tex:
+            r0, r1 = tex["rings_extent_km"]
+            nodes[3].material.texture = TextureMap(asset_id=tex["rings"].id, mapping="radial", r0=r0, r1=r1)
+            assets.append(tex["rings"])
     anims = []
     for mname in params.get("moons", []):
         m = b["moons"][mname]
@@ -64,7 +76,7 @@ def planetary_system(params: dict[str, Any], ctx: TemplateContext) -> TemplateRe
                          "scale": scale,
                          "scale_disclosure": params.get("scale_disclosure", "")}}
     return TemplateResult(
-        nodes=nodes, animations=anims,
+        nodes=nodes, animations=anims, external_assets=assets,
         lights=[Light(id="sun", direction=sun_dir, intensity=float(params.get("exposure", 1.5)), color="#fff4e0")],
         sky={"type": "starfield", "zenith": "#000000", "horizon": "#020308", "ambient": 0.02,
              "star_density": 0.0018},

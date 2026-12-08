@@ -38,7 +38,7 @@ class RenderBackend(Protocol):
     def estimate_eur(self, *, width: int, height: int, frames: int, eyes: int, quality: dict) -> float: ...
     def render_frames(self, spec: SceneSpec, *, projection: str, eyes: tuple[int, ...], width: int,
                       height: int, frames: list[int], out_dir: Path, supersample: int = 1,
-                      quality: dict | None = None) -> dict: ...
+                      quality: dict | None = None, textures: dict[str, str] | None = None) -> dict: ...
 
 
 class PreviewBackend:
@@ -55,14 +55,14 @@ class PreviewBackend:
         return projection in ("perspective", "equirect360", "equirect180", "fisheye180")
 
     def render_frame(self, spec: SceneSpec, frame: int, projection: str, eye: int, width: int,
-                     height: int, supersample: int = 1) -> np.ndarray:
+                     height: int, supersample: int = 1, textures: dict[str, str] | None = None) -> np.ndarray:
         """Render one frame; ``supersample`` > 1 renders k*k samples per pixel (ordered-grid AA)."""
         t = frame / spec.fps
         s = evaluate(spec, t)
         cam = next(c for c in s.cameras if c.id == s.active_camera)
         k = max(1, int(supersample))
         rays = generate_rays(cam, width * k, height * k, projection, eye)
-        img = self.rc.render(s, rays)
+        img = self.rc.render(s, rays, textures)
         if k == 1:
             return img
         lin = (img.astype(np.float32) / 255.0) ** 2.2  # average in linear light
@@ -73,7 +73,7 @@ class PreviewBackend:
         return 0.0
 
     def render_frames(self, spec, *, projection, eyes, width, height, frames, out_dir, supersample=1,
-                      quality=None):
+                      quality=None, textures=None):
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         digests: dict[str, list[str]] = {}
@@ -83,7 +83,7 @@ class PreviewBackend:
             ed.mkdir(exist_ok=True)
             digests[tag] = []
             for f in frames:
-                img = self.render_frame(spec, f, projection, eye, width, height, supersample)
+                img = self.render_frame(spec, f, projection, eye, width, height, supersample, textures)
                 Image.fromarray(img).save(ed / f"{f:05d}.png", optimize=False)
                 digests[tag].append(frame_digest(img))
         return {"backend": self.id, "dir": str(out_dir), "digests": digests, "cost_eur": 0.0}
@@ -115,10 +115,14 @@ class BlenderBackend:
         return 0.0
 
     @staticmethod
-    def job(spec: SceneSpec, *, projection, eyes, width, height, frames, out_dir, quality) -> dict:
+    def job(spec: SceneSpec, *, projection, eyes, width, height, frames, out_dir, quality,
+            textures: dict[str, str] | None = None) -> dict:
+        """``textures``: asset id -> local image path (only ids referenced by the scene are kept)."""
+        used = {n.material.texture.asset_id for n in spec.nodes if n.material.texture}
         return {"uss": json.loads(spec.to_json()), "projection": projection, "eyes": list(eyes),
                 "width": int(width), "height": int(height), "frames": list(frames), "fps": spec.fps,
-                "out_dir": str(out_dir), "quality": quality}
+                "out_dir": str(out_dir), "quality": quality,
+                "textures": {k: str(Path(v).resolve()) for k, v in (textures or {}).items() if k in used}}
 
     def command(self, job_path: Path) -> list[str]:
         if self.blender:
@@ -126,14 +130,14 @@ class BlenderBackend:
         return [str(self.python), str(RUNTIME), "--", str(job_path)]
 
     def render_frames(self, spec, *, projection, eyes, width, height, frames, out_dir, supersample=1,
-                      quality=None):
+                      quality=None, textures=None):
         if not self.available():
             raise RuntimeError("Blender not found (set IAS_BLENDER or IAS_BLENDER_PYTHON)")
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         q = quality or PROFILES["draft"].blender_settings()
         job = self.job(spec, projection=projection, eyes=eyes, width=width, height=height, frames=frames,
-                       out_dir=out_dir.resolve(), quality=q)
+                       out_dir=out_dir.resolve(), quality=q, textures=textures)
         job_path = out_dir / "blender_job.json"
         job_path.write_text(json.dumps(job))
         t0 = time.time()

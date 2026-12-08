@@ -96,6 +96,54 @@ def _math(nodes, links, op, a=None, b=None, va=None, vb=None):
     return n.outputs[0]
 
 
+TEXTURES = {}  # asset id -> local image path (from job["textures"])
+
+
+def _texture(nodes, links, bsdf, m, tc):
+    """Bind an equirect (sphere) or radial (annulus) image texture; mirrors raycast.py conventions."""
+    tex = m.get("texture")
+    path = TEXTURES.get(tex["asset_id"]) if tex else None
+    if not path or not os.path.exists(path):
+        return False
+    img = nodes.new("ShaderNodeTexImage")
+    img.image = bpy.data.images.load(path, check_existing=True)
+    img.interpolation = "Cubic"
+    sep = nodes.new("ShaderNodeSeparateXYZ")
+    links.new(tc.outputs["Object"], sep.inputs[0])
+    comb = nodes.new("ShaderNodeCombineXYZ")
+    if tex["mapping"] == "equirect":
+        img.extension = "REPEAT"
+        ln = nodes.new("ShaderNodeVectorMath")
+        ln.operation = "LENGTH"
+        links.new(tc.outputs["Object"], ln.inputs[0])
+        lat = _math(nodes, links, "ARCSINE", _math(nodes, links, "DIVIDE", sep.outputs["Z"], ln.outputs["Value"]))
+        lon = _math(nodes, links, "ARCTAN2", sep.outputs["Y"], sep.outputs["X"])
+        u = _math(nodes, links, "MULTIPLY_ADD", lon, vb=1.0 / (2 * math.pi))
+        u.node.inputs[2].default_value = 0.5
+        v = _math(nodes, links, "MULTIPLY_ADD", lat, vb=1.0 / math.pi)
+        v.node.inputs[2].default_value = 0.5
+        links.new(u, comb.inputs["X"])
+        links.new(v, comb.inputs["Y"])
+        links.new(comb.outputs[0], img.inputs["Vector"])
+        links.new(img.outputs["Color"], bsdf.inputs["Base Color"])
+    else:
+        img.extension = "CLIP"  # outside [r0, r1] -> transparent
+        r = _math(nodes, links, "SQRT", _math(nodes, links, "ADD",
+                                               _math(nodes, links, "POWER", sep.outputs["X"], vb=2),
+                                               _math(nodes, links, "POWER", sep.outputs["Y"], vb=2)))
+        mr = nodes.new("ShaderNodeMapRange")
+        mr.clamp = False
+        links.new(r, mr.inputs["Value"])
+        mr.inputs["From Min"].default_value = tex["r0"]
+        mr.inputs["From Max"].default_value = tex["r1"]
+        links.new(mr.outputs["Result"], comb.inputs["X"])
+        comb.inputs["Y"].default_value = 0.5
+        links.new(comb.outputs[0], img.inputs["Vector"])
+        links.new(img.outputs["Color"], bsdf.inputs["Base Color"])
+        links.new(_math(nodes, links, "MULTIPLY", img.outputs["Alpha"], vb=m["opacity"]), bsdf.inputs["Alpha"])
+    return True
+
+
 def make_material(name, m, flat_disc=False):
     mat = bpy.data.materials.new(name)
     nodes, links = _nodes(mat)
@@ -170,6 +218,8 @@ def make_material(name, m, flat_disc=False):
             bump.inputs["Strength"].default_value = 0.3
             links.new(nz.outputs["Fac"], bump.inputs["Height"])
             links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    if m.get("texture"):
+        _texture(nodes, links, bsdf, m, nodes.new("ShaderNodeTexCoord"))
     if hasattr(mat, "surface_render_method"):
         mat.surface_render_method = "BLENDED" if (m["opacity"] < 1 or flat_disc) else "DITHERED"
     return mat
@@ -403,6 +453,7 @@ def main():
     with open(argv[0]) as fh:
         job = json.load(fh)
     spec = job["uss"]
+    TEXTURES.update(job.get("textures") or {})
     bpy.ops.wm.read_factory_settings(use_empty=True)
     configure(job, spec)
     objs = {}

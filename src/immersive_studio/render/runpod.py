@@ -113,7 +113,7 @@ class RunPodBackend:
 
     # render ----------------------------------------------------------------------
     def render_frames(self, spec: SceneSpec, *, projection, eyes, width, height, frames, out_dir,
-                      supersample=1, quality=None) -> dict[str, Any]:
+                      supersample=1, quality=None, textures=None) -> dict[str, Any]:
         from .base import BlenderBackend, digest_dir
         if not self.available():
             raise RunPodError("RunPod not configured (RUNPOD_API_KEY, IAS_RUNPOD_ENDPOINT)")
@@ -123,7 +123,11 @@ class RunPodBackend:
         for i in range(0, len(frames), self.chunk):
             chunk = frames[i:i + self.chunk]
             job = BlenderBackend.job(spec, projection=projection, eyes=eyes, width=width, height=height,
-                                     frames=chunk, out_dir="/tmp/ias-out", quality=quality or {})
+                                     frames=chunk, out_dir="/tmp/ias-out", quality=quality or {},
+                                     textures=textures)
+            # local paths mean nothing on the worker: ship the (licensed, hashed) images inline
+            job["textures_b64"] = {k: {"name": Path(v).name, "b64": base64.b64encode(Path(v).read_bytes()).decode()}
+                                   for k, v in job.pop("textures").items()}
             res = self._wait(self._submit(job))
             # conservative: delayTime includes cold start (billed) and queueing (not billed)
             exec_ms += int(res.get("executionTime", 0)) + int(res.get("delayTime", 0))

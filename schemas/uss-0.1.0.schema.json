@@ -547,6 +547,17 @@
           "default": "",
           "title": "Texture Asset",
           "type": "string"
+        },
+        "texture": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextureMap"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "title": "Material",
@@ -859,6 +870,45 @@
         "radius"
       ],
       "title": "Sphere",
+      "type": "object"
+    },
+    "TextureMap": {
+      "additionalProperties": false,
+      "description": "Image texture bound to a material (resolved by the pipeline from an external asset).\n\n``equirect``: longitude/latitude map on a sphere (u = longitude, v = latitude).\n``radial``: horizontal strip mapped from radius r0 (left) to r1 (right) on an annulus,\nalpha channel = opacity.",
+      "properties": {
+        "asset_id": {
+          "title": "Asset Id",
+          "type": "string"
+        },
+        "mapping": {
+          "enum": [
+            "equirect",
+            "radial"
+          ],
+          "title": "Mapping",
+          "type": "string"
+        },
+        "r0": {
+          "default": 0.0,
+          "title": "R0",
+          "type": "number"
+        },
+        "r1": {
+          "default": 1.0,
+          "title": "R1",
+          "type": "number"
+        },
+        "sha256": {
+          "default": "",
+          "title": "Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "asset_id",
+        "mapping"
+      ],
+      "title": "TextureMap",
       "type": "object"
     },
     "Transform": {

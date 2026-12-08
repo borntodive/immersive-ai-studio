@@ -4,6 +4,7 @@ Sources: NASA NSSDCA planetary fact sheets (public domain, US Government work).
 """
 from __future__ import annotations
 
+from immersive_studio.core.external_assets import ExternalAsset
 from immersive_studio.core.model import FactualClaim, ReferenceSource
 
 SOURCES = [
@@ -56,3 +57,30 @@ CLAIMS = [
     FactualClaim(id="saturn.titan_radius", statement="Titan's radius is about 2,575 km.",
                  value=2574.7, unit="km", source_ids=["nssdc-saturn-moons"], verified=True),
 ]
+
+
+# --------------------------------------------------------------------------- reference textures
+# Image maps used instead of procedural looks when available. Every entry carries an explicit
+# licence and credit (rendered in the end credits); the pipeline refuses unlicensed images.
+# Solar System Scope maps are CC BY 4.0 and derived from NASA mission imagery (Cassini for Saturn).
+_SSS = "https://www.solarsystemscope.com/textures/download/"
+_SSS_PAGE = "https://www.solarsystemscope.com/textures/"
+_SSS_CREDIT = "Solar System Scope (INOVE), based on NASA/JPL mission imagery"
+
+# sha256 verified on first download (CI blender job, 2026-12-08): a changed upstream file is refused
+_PINNED = {"2k": "54a900ca9bf7ab62e70f862852759abdf342e6d6436a95a2fe9ebdb6bcd3bbac"}
+
+TEXTURES = {
+    "saturn": {
+        "globe": {res: ExternalAsset(id=f"saturn-globe-{res}", url=f"{_SSS}{res}_saturn.jpg", license="CC BY 4.0",
+                                     credit=_SSS_CREDIT, source_url=_SSS_PAGE,
+                                     notes="equirectangular colour map", sha256=_PINNED.get(res, ""))
+                  for res in ("2k", "8k")},
+        "rings": ExternalAsset(id="saturn-rings", url=f"{_SSS}2k_saturn_ring_alpha.png", license="CC BY 4.0",
+                               credit=_SSS_CREDIT, source_url=_SSS_PAGE,
+                               notes="radial colour + opacity strip; mapped C-ring inner edge to A-ring outer edge",
+                               sha256="4b0644b2f3ef259fd0bfaedd9dc52f9e7d9738f65f50363e8c4dd19f650d7334"),
+        # radial extent the ring strip is mapped to (km): C-ring inner edge -> A-ring outer edge
+        "rings_extent_km": (74658.0, 136775.0),
+    }
+}
