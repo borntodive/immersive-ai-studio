@@ -75,7 +75,8 @@ class RunPodAdmin:
         now = now or datetime.now(timezone.utc)
         start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         r = self._call("GET", "/billing/serverless",
-                       query={"startTime": start.strftime("%Y-%m-%dT%H:%M:%SZ"), "bucketSize": "month"})
+                       query={"startTime": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                              "endTime": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "bucketSize": "month"})
         totals = (r.get("metadata") or {}).get("totals") or {}
         if "totalAmount" in totals:
             return float(totals["totalAmount"])

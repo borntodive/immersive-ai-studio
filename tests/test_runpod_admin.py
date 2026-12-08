@@ -81,6 +81,7 @@ def test_month_spend_from_billing_api():
     assert RunPodAdmin("k", http=http).month_spend_usd(now) == pytest.approx(3.25)
     url = http.calls[-1][3]
     assert "startTime=2026-12-01T00%3A00%3A00Z" in url and "bucketSize=month" in url
+    assert "endTime=2026-12-07T15%3A00%3A00Z" in url  # API requires startTime and endTime together
 
 
 def test_external_spend_counts_against_monthly_cap(tmp_path):
