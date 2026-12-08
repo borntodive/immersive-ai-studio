@@ -1,0 +1,39 @@
+name: audio
+# Real neural TTS on CPU (free): Qwen3-TTS 1.7B (default voice) and Kokoro (fallback).
+# Slow (~15 min), so it only runs when the voice code changes, or on demand.
+# The Italian narration is printed as base64 MP3 between QWEN_MP3_B64_BEGIN/END.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "src/immersive_studio/providers/local.py"
+      - "src/immersive_studio/core/pipeline.py"
+      - "tests/test_audio_tts.py"
+      - "pyproject.toml"
+      - ".github/workflows/audio.yml"
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  tts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: System packages
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng sox libsox-fmt-all
+      - name: Install (CPU torch + Qwen3-TTS + Kokoro)
+        run: |
+          pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          pip install -e ".[dev,tts,qwen]"
+      - name: TTS tests + Italian samples
+        run: pytest -q -s tests/test_audio_tts.py -rs
+        env:
+          IAS_REAL_TTS: "1"
+          IAS_REAL_QWEN: "1"
+          IAS_ARTIFACTS: ${{ github.workspace }}/audio-out

@@ -71,7 +71,7 @@ class StudioConfig:
     external_spent_month_eur: float = 0.0
     fetch_external_assets: bool = True  # download licensed reference assets (cached under workdir)
     provider_preferences: dict[str, list[str]] = field(default_factory=lambda: {
-        "llm": ["local.template_llm"], "tts": ["local.kokoro_tts", "local.system_tts",
+        "llm": ["local.template_llm"], "tts": ["local.qwen3_tts", "local.kokoro_tts", "local.system_tts",
                                                           "local.placeholder_tts"]})
 
 

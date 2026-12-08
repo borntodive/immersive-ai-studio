@@ -138,6 +138,113 @@ class SystemTTS(_Local):
         return ProviderResult(outputs=[out], data={"voice": req.identity})
 
 
+class Qwen3TTS(_Local):
+    """Neural TTS with Qwen3-TTS 1.7B (Apache-2.0), chosen by Andrea after the voice audition.
+
+    A voice is *described in words* (VoiceDesign model). For a stable voice across every line, the
+    description is rendered once into a short reference clip, which the Base model then clones for
+    each line (the documented design-then-clone workflow). The reference clip is kept next to the
+    voice files so the same identity sounds the same in every clip.
+    Identities: ``qwen:<preset>`` (see DESIGNS), ``qwen-design:<free description>``, or any other id,
+    which maps deterministically onto a preset. Runs on CUDA when present, else on CPU (slow, free).
+    Needs ``pip install qwen-tts soundfile``.
+    """
+    id = "local.qwen3_tts"
+    capability = Capability.TTS
+    DESIGN_MODEL = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"
+    BASE_MODEL = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
+    LANGUAGES = {"it": "Italian", "en": "English", "es": "Spanish", "fr": "French", "de": "German",
+                 "pt": "Portuguese", "ru": "Russian", "ja": "Japanese", "ko": "Korean", "zh": "Chinese"}
+    DESIGNS = {
+        "narratore": "Voce maschile matura, calda e profonda, da narratore di documentari scientifici. "
+                     "Ritmo calmo e misurato, tono meravigliato ma sobrio, dizione chiara.",
+        "narratrice": "Voce femminile adulta, calda e avvolgente, da narratrice di documentari. "
+                      "Ritmo pacato, pause naturali, tono coinvolgente e preciso, dizione chiara.",
+    }
+    DEFAULT_DESIGN = "narratore"
+    REF_TEXT = {"it": "Benvenuti in questo viaggio tra le meraviglie del cosmo, dove ogni luce racconta una storia.",
+                "en": "Welcome to this journey through the wonders of the cosmos, where every light tells a story."}
+    OUT_RATE = 48000
+
+    def __init__(self):
+        self._base = None
+        self._prompts: dict[str, object] = {}
+
+    def available(self) -> bool:
+        import importlib.util
+        import os
+        return os.environ.get("IAS_DISABLE_QWEN_TTS") != "1" and importlib.util.find_spec("qwen_tts") is not None
+
+    @classmethod
+    def design_for(cls, identity: str) -> tuple[str, str]:
+        """(design key, voice description) for an identity."""
+        if identity.startswith("qwen-design:"):
+            desc = identity.split(":", 1)[1].strip()
+            return "custom-" + hashlib.sha256(desc.encode()).hexdigest()[:10], desc
+        key = identity.split(":", 1)[1] if identity.startswith("qwen:") else cls.DEFAULT_DESIGN
+        if key not in cls.DESIGNS:
+            raise ValueError(f"unknown Qwen3-TTS voice preset {key!r}; known: {sorted(cls.DESIGNS)}")
+        return key, cls.DESIGNS[key]
+
+    @staticmethod
+    def _seed(seed: int) -> None:
+        try:
+            import torch
+        except ImportError:  # only in tests with a fake engine
+            return
+        torch.manual_seed(seed)
+
+    @staticmethod
+    def _load(repo: str):
+        from qwen_tts import Qwen3TTSModel  # lazy: heavy import (torch, transformers)
+        try:
+            import torch
+        except ImportError:  # only in tests with a fake engine
+            return Qwen3TTSModel.from_pretrained(repo, device_map="cpu")
+        if torch.cuda.is_available():
+            return Qwen3TTSModel.from_pretrained(repo, device_map="cuda:0", dtype=torch.bfloat16)
+        return Qwen3TTSModel.from_pretrained(repo, device_map="cpu", dtype=torch.float32,
+                                             attn_implementation="sdpa")
+
+    def _reference(self, key: str, desc: str, language: str, seed: int, ref_dir: Path) -> tuple[Path, str]:
+        ref_text = self.REF_TEXT.get(language, self.REF_TEXT["en"])
+        path = ref_dir / f"{key}-{language}-{seed}.wav"
+        if not path.exists():
+            import gc
+            self._seed(seed)
+            model = self._load(self.DESIGN_MODEL)
+            wavs, sr = model.generate_voice_design(text=ref_text, language=self.LANGUAGES.get(language, "Auto"),
+                                                   instruct=desc)
+            del model  # free memory before the Base model loads (both are 1.7B)
+            gc.collect()
+            sig = np.asarray(wavs[0], dtype=np.float32).reshape(-1)
+            write_wav(path, 0.9 * sig / max(1e-6, float(np.abs(sig).max())), int(sr))
+        return path, ref_text
+
+    def run(self, req: ProviderRequest) -> ProviderResult:
+        lang = req.params.get("language", "en")
+        key, desc = self.design_for(req.identity)
+        ref, ref_text = self._reference(key, desc, lang, int(req.seed or 0), req.out_dir.parent / "voice_refs")
+        if self._base is None:
+            self._base = self._load(self.BASE_MODEL)
+        pk = f"{ref}"
+        if pk not in self._prompts:
+            self._prompts[pk] = self._base.create_voice_clone_prompt(ref_audio=str(ref), ref_text=ref_text)
+        self._seed(int(req.seed or 0))
+        wavs, sr = self._base.generate_voice_clone(text=req.prompt, language=self.LANGUAGES.get(lang, "Auto"),
+                                                   voice_clone_prompt=self._prompts[pk])
+        sig = np.asarray(wavs[0], dtype=np.float32).reshape(-1)
+        if not sig.size:
+            raise RuntimeError(f"qwen3-tts produced no audio for {req.params['clip_id']}")
+        sig = 0.9 * sig / max(1e-6, float(np.abs(sig).max()))
+        n = int(round(sig.size * self.OUT_RATE / int(sr)))
+        up = np.interp(np.arange(n) * int(sr) / self.OUT_RATE, np.arange(sig.size), sig)
+        out = write_wav(req.out_dir / f"{req.params['clip_id']}.wav", up, self.OUT_RATE)
+        return ProviderResult(outputs=[out], data={"voice": req.identity, "qwen_design": key,
+                                                   "reference": ref.name, "duration_s": round(n / self.OUT_RATE, 3)},
+                              license_spdx="Apache-2.0")
+
+
 class KokoroTTS(_Local):
     """Neural TTS with Kokoro-82M (Apache-2.0 weights and code), CPU-friendly, free and offline after
     the first model download. Same voice id -> same Kokoro voice everywhere (deterministic mapping),
@@ -285,6 +392,6 @@ class CloudVideoStub:
 
 
 def default_providers():
-    return [TemplateLLM(), OllamaLLM(), KokoroTTS(), SystemTTS(), PlaceholderTTS(), ProceduralMusic(),
+    return [TemplateLLM(), OllamaLLM(), Qwen3TTS(), KokoroTTS(), SystemTTS(), PlaceholderTTS(), ProceduralMusic(),
             ProceduralTexture(), CloudVideoStub()]
 
