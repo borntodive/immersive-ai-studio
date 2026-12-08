@@ -35,6 +35,8 @@ class FakeAdmin:
             return {kind: self.db[kind]}
         if method == "POST":
             obj = {"id": f"{kind[:3]}{len(self.db[kind])}", **data}
+            if kind == "serverless":  # RunPod appends a suffix to FlashBoot endpoint names
+                obj["name"] = data["name"] + " -fb"
             self.db[kind].append(obj)
             return obj
         if method == "PATCH":

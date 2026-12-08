@@ -80,8 +80,16 @@ class RunPodAdmin:
     def _find(self, path: str, key: str, name: str) -> dict | None:
         return next((x for x in _items(self._call("GET", path), key) if x.get("name") == name), None)
 
+    def _find_endpoint(self, name: str, template_id: str | None = None) -> dict | None:
+        # RunPod decorates endpoint names (e.g. "ias-gpu-worker -fb" with FlashBoot), so match
+        # the first token, or the template the endpoint was created from
+        for x in _items(self._call("GET", "/serverless"), "serverless"):
+            if (x.get("name") or "").split(" ")[0] == name or (template_id and x.get("templateId") == template_id):
+                return x
+        return None
+
     def endpoint_id(self, name: str = "ias-gpu-worker") -> str:
-        found = self._find("/serverless", "serverless", name)
+        found = self._find_endpoint(name)
         if not found:
             raise RunPodAdminError(f"no serverless endpoint named {name!r}; run `ias runpod deploy` first")
         return found["id"]
@@ -111,7 +119,7 @@ class RunPodAdmin:
                 "workers": {"min": 0, "max": max_workers, "idleTimeout": idle_timeout_s},
                 "scaling": {"type": "QUEUE_DELAY", "queueDelay": 4},
                 "flashboot": "FLASHBOOT", "timeout": timeout_ms}
-        found = self._find("/serverless", "serverless", name)
+        found = self._find_endpoint(name, template_id)
         if found:
             self._call("PATCH", f"/serverless/{found['id']}", {k: v for k, v in body.items() if k not in ("name", "type")})
             return {**found, "id": found["id"]}
