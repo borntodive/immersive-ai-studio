@@ -1,0 +1,17 @@
+{
+  "run_id": "saturn-lotr-6d00639b4c",
+  "passed": true,
+  "exports": {
+    "flat_2d": "studio-data/runs/saturn-lotr-6d00639b4c/deliveries/flat_2d/saturn-lotr-flat_2d.mp4"
+  },
+  "costs": {
+    "run_total_eur": 0.4504,
+    "production_total_eur": 0.4504,
+    "month_total_eur": 0.8631,
+    "monthly_cap_eur": 30.0,
+    "allow_paid": true,
+    "calls": 2,
+    "denied": 0
+  },
+  "report": "studio-data/runs/saturn-lotr-6d00639b4c/quality_report.md"
+}
