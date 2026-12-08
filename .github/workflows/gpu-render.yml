@@ -52,8 +52,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
-      - run: pip install -e .
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng
+      - name: Install (incl. Kokoro TTS on CPU torch, free)
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -e ".[tts]"
       - name: Estimate
         env:
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}

@@ -137,6 +137,59 @@ class SystemTTS(_Local):
         return ProviderResult(outputs=[out], data={"voice": req.identity})
 
 
+class KokoroTTS(_Local):
+    """Neural TTS with Kokoro-82M (Apache-2.0 weights and code), CPU-friendly, free and offline after
+    the first model download. Same voice id -> same Kokoro voice everywhere (deterministic mapping),
+    or pin one explicitly with an identity like ``kokoro:im_nicola``.
+    Needs ``pip install kokoro soundfile`` and espeak-ng for non-English G2P.
+    """
+    id = "local.kokoro_tts"
+    capability = Capability.TTS
+    RATE = 24000
+    LANG_CODES = {"en": "a", "en-gb": "b", "es": "e", "fr": "f", "hi": "h", "it": "i", "ja": "j", "pt": "p",
+                  "zh": "z"}
+    VOICES = {"it": ["im_nicola", "if_sara"], "en": ["am_michael", "af_heart", "bm_george", "bf_emma"],
+              "es": ["em_alex", "ef_dora"], "fr": ["ff_siwis"], "pt": ["pm_alex", "pf_dora"]}
+
+    def __init__(self):
+        self._pipes: dict[str, object] = {}
+
+    def available(self) -> bool:
+        import importlib.util
+        import os
+        return os.environ.get("IAS_DISABLE_KOKORO") != "1" and importlib.util.find_spec("kokoro") is not None
+
+    @classmethod
+    def voice_for(cls, identity: str, language: str) -> str:
+        if identity.startswith("kokoro:"):
+            return identity.split(":", 1)[1]
+        pool = cls.VOICES.get(language) or cls.VOICES["en"]
+        return pool[int(hashlib.sha256(identity.encode()).hexdigest()[:8], 16) % len(pool)]
+
+    def _pipeline(self, language: str):
+        code = self.LANG_CODES.get(language, "a")
+        if code not in self._pipes:
+            from kokoro import KPipeline  # lazy: heavy import (torch)
+            self._pipes[code] = KPipeline(lang_code=code, repo_id="hexgrad/Kokoro-82M")
+        return self._pipes[code]
+
+    def run(self, req: ProviderRequest) -> ProviderResult:
+        lang = req.params.get("language", "en")
+        voice = self.voice_for(req.identity, lang)
+        chunks = [np.asarray(audio, dtype=np.float32).reshape(-1)
+                  for _, _, audio in self._pipeline(lang)(req.prompt, voice=voice, speed=float(
+                      req.params.get("speed", 1.0)))]
+        if not chunks:
+            raise RuntimeError(f"kokoro produced no audio for {req.params['clip_id']}")
+        sig = np.concatenate(chunks)
+        sig = 0.9 * sig / max(1e-6, float(np.abs(sig).max()))  # peak-normalise speech
+        up = np.interp(np.arange(sig.size * 2) / 2.0, np.arange(sig.size), sig)  # 24 kHz -> 48 kHz
+        out = write_wav(req.out_dir / f"{req.params['clip_id']}.wav", up, self.RATE * 2)
+        return ProviderResult(outputs=[out], data={"voice": req.identity, "kokoro_voice": voice,
+                                                   "duration_s": round(up.size / (self.RATE * 2), 3)},
+                              license_spdx="Apache-2.0")
+
+
 class PlaceholderTTS(_Local):
     """Deterministic voice stand-in: syllable-rate tones with a fixed per-voice timbre.
 
@@ -231,6 +284,6 @@ class CloudVideoStub:
 
 
 def default_providers():
-    return [TemplateLLM(), OllamaLLM(), SystemTTS(), PlaceholderTTS(), ProceduralMusic(),
+    return [TemplateLLM(), OllamaLLM(), KokoroTTS(), SystemTTS(), PlaceholderTTS(), ProceduralMusic(),
             ProceduralTexture(), CloudVideoStub()]
 

@@ -23,6 +23,27 @@ jobs:
       - name: Lint (pyflakes rules)
         run: pip install ruff && ruff check src tests --select F,E9
 
+  audio:
+    # Real neural TTS (Kokoro-82M, Apache-2.0) on CPU: Italian narration sample for review
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: System packages
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng
+      - name: Install (CPU torch + kokoro)
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -e ".[dev,tts]"
+      - name: Kokoro TTS tests + sample
+        run: pytest -q -s tests/test_audio_tts.py -rs
+        env:
+          IAS_REAL_TTS: "1"
+          IAS_ARTIFACTS: ${{ github.workspace }}/audio-out
+
   blender:
     # Real Blender (bpy wheel) smoke test: perspective, VR360 stereo and fulldome renders
     runs-on: ubuntu-latest
