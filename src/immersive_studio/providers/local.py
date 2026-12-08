@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import shutil
 import subprocess
 import urllib.request
@@ -170,6 +171,12 @@ class Qwen3TTS(_Local):
         self._base = None
         self._prompts: dict[str, object] = {}
 
+    def release(self) -> None:
+        """Drop the loaded model (several GB) once the voices are done."""
+        import gc
+        self._base, self._prompts = None, {}
+        gc.collect()
+
     def available(self) -> bool:
         import importlib.util
         import os
@@ -327,6 +334,58 @@ class PlaceholderTTS(_Local):
 
 
 # --------------------------------------------------------------------------- music
+class AceStepMusic(_Local):
+    """Instrumental score with ACE-Step 1.5 (MIT), approved by Andrea after the music audition.
+
+    ACE-Step keeps its own environment (``git clone`` + ``uv sync``), so it runs as a subprocess:
+    set IAS_ACE_STEP_DIR to the checkout. CUDA when present, otherwise CPU (free, ~8x slower than
+    real time on a CI runner). The brief's ``music.prompt`` wins; otherwise the mood picks a caption.
+    The track is generated a little longer than the film, then trimmed with a fade-out.
+    """
+    id = "local.ace_step_music"
+    capability = Capability.MUSIC
+    CAPTIONS = {
+        "epic": "cinematic orchestral score, slow evolving strings, warm french horn swells, soft choir pads, "
+                "harp arpeggios, sense of awe and wonder, majestic, no drums, 70 bpm",
+        "calm": "calm ambient instrumental, soft piano, warm string pads, gentle and spacious, no drums, 65 bpm",
+        "mystic": "mysterious ambient score, airy synth pads, celesta, distant choir, slow and dreamy, no drums",
+    }
+    MIN_S, MAX_S, TAIL_S, FADE_S = 10, 600, 3, 3.0
+
+    @staticmethod
+    def _root() -> Path | None:
+        import os
+        d = os.environ.get("IAS_ACE_STEP_DIR")
+        return Path(d) if d and Path(d).is_dir() else None
+
+    def available(self) -> bool:
+        import os
+        return os.environ.get("IAS_DISABLE_ACE_STEP") != "1" and self._root() is not None and bool(shutil.which("uv"))
+
+    def caption_for(self, params: dict) -> str:
+        return params.get("prompt") or self.CAPTIONS.get(params.get("mood", "calm"), self.CAPTIONS["calm"])
+
+    def run(self, req: ProviderRequest) -> ProviderResult:
+        dur = float(req.params.get("duration_s", 10))
+        gen = int(min(self.MAX_S, max(self.MIN_S, math.ceil(dur) + self.TAIL_S)))
+        out_dir = req.out_dir
+        out_dir.mkdir(parents=True, exist_ok=True)
+        raw = out_dir / "ace-step-raw.wav"
+        caption = self.caption_for(req.params)
+        job = out_dir / "ace-step-job.json"
+        job.write_text(json.dumps({"root": str(self._root()), "caption": caption, "duration_s": gen,
+                                   "seed": int(req.seed or 42), "out": str(raw)}))
+        script = Path(__file__).resolve().parent.parent / "workers" / "ace_step_cli.py"
+        subprocess.run(["uv", "run", "python", str(script), str(job)], cwd=self._root(), check=True)
+        out = out_dir / f"music-{req.params.get('mood', 'score')}.wav"
+        fade_at = max(0.0, dur - self.FADE_S)
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(raw), "-t", f"{dur:.3f}",
+                        "-af", f"afade=t=out:st={fade_at:.3f}:d={self.FADE_S}", "-ar", "48000", "-ac", "2",
+                        "-c:a", "pcm_s16le", str(out)], check=True)
+        return ProviderResult(outputs=[out], data={"mood": req.params.get("mood"), "caption": caption,
+                                                   "generated_s": gen}, license_spdx="MIT")
+
+
 class ProceduralMusic(_Local):
     id = "local.procedural_music"
     capability = Capability.MUSIC
@@ -392,6 +451,6 @@ class CloudVideoStub:
 
 
 def default_providers():
-    return [TemplateLLM(), OllamaLLM(), Qwen3TTS(), KokoroTTS(), SystemTTS(), PlaceholderTTS(), ProceduralMusic(),
+    return [TemplateLLM(), OllamaLLM(), Qwen3TTS(), KokoroTTS(), SystemTTS(), PlaceholderTTS(), AceStepMusic(), ProceduralMusic(),
             ProceduralTexture(), CloudVideoStub()]
 

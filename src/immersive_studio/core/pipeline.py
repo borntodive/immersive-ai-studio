@@ -72,7 +72,8 @@ class StudioConfig:
     fetch_external_assets: bool = True  # download licensed reference assets (cached under workdir)
     provider_preferences: dict[str, list[str]] = field(default_factory=lambda: {
         "llm": ["local.template_llm"], "tts": ["local.qwen3_tts", "local.kokoro_tts", "local.system_tts",
-                                                          "local.placeholder_tts"]})
+                                                          "local.placeholder_tts"],
+        "music": ["local.ace_step_music", "local.procedural_music"]})
 
 
 @dataclass
@@ -509,10 +510,15 @@ class Pipeline:
             offset += specs[sc.id].duration_s
         total = offset
         music = prod.metadata.get("music") or {}
+        for p in self.hub.providers(Capability.TTS):  # voices done: free model memory before the music model
+            getattr(p, "release", lambda: None)()
         if music:
             req = ProviderRequest(Capability.MUSIC, seed=prod.style.seed, out_dir=audio_dir / "music",
-                                  params={"mood": music.get("mood", "calm"), "duration_s": total})
-            out = self._stage(run_id, "music", {"mood": music.get("mood"), "d": total, "seed": prod.style.seed},
+                                  params={"mood": music.get("mood", "calm"), "duration_s": total,
+                                          **({"prompt": music["prompt"]} if music.get("prompt") else {})})
+            engine = self.hub.select(Capability.MUSIC).id  # part of the cache key: a new engine re-renders
+            out = self._stage(run_id, "music", {"mood": music.get("mood"), "prompt": music.get("prompt"), "d": total,
+                                                "seed": prod.style.seed, "engine": engine},
                               lambda: {"path": str(self.hub.call(ctx, req).outputs[0])},
                               valid=self._files_exist("path"))
             cues.append({"path": out["path"], "start_s": 0.0, "gain": float(music.get("gain", 0.6)), "role": "music"})
