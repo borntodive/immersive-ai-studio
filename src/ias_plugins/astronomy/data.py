@@ -72,7 +72,11 @@ _SSS_CREDIT = "Solar System Scope (INOVE), based on NASA/JPL mission imagery"
 # Verified copies are mirrored into ./assets (CC BY 4.0 allows redistribution with attribution) by
 # `ias assets mirror` and pinned here; upstream files have been seen to change between downloads.
 _ASSETS = Path(__file__).parent / "assets"
-_PINNED: dict[str, str] = {}
+_PINNED = {  # mirrored by the mirror-assets workflow, run 48036473373 (2026-12-08)
+    "2k_saturn.jpg": "54a900ca9bf7ab62e70f862852759abdf342e6d6436a95a2fe9ebdb6bcd3bbac",  # 2048x1024
+    "8k_saturn.jpg": "0d39a4a490c87c3edabe00a3881a29bb3418364178c79c534fe0986e97e09853",  # 4096x2048 as served
+    "2k_saturn_ring_alpha.png": "4b0644b2f3ef259fd0bfaedd9dc52f9e7d9738f65f50363e8c4dd19f650d7334",  # 2048x125 RGBA
+}
 
 TEXTURES = {
     "saturn": {
