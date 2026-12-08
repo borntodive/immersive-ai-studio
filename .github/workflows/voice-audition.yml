@@ -28,7 +28,8 @@ jobs:
         run: |
           pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
           if [ "${{ matrix.engine }}" = qwen-design ]; then pip install -U qwen-tts soundfile; \
-          else pip install chatterbox-tts soundfile; fi
+          else pip install "chatterbox-tts @ git+https://github.com/resemble-ai/chatterbox@master" soundfile \
+            || pip install chatterbox-tts soundfile; fi
       - name: Generate
         run: python tools/voice_audition.py "${{ matrix.engine }}" audition
       - name: Samples (base64 MP3 in the log)

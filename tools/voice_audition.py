@@ -64,7 +64,10 @@ def chatterbox(out: Path) -> list[Path]:
     import torch
     from chatterbox.mtl_tts import ChatterboxMultilingualTTS
     torch.manual_seed(7)
-    model = ChatterboxMultilingualTTS.from_pretrained(device="cpu", t3_model="v3")
+    try:  # V3 checkpoint (repo master); older PyPI releases only ship the V2 loader
+        model = ChatterboxMultilingualTTS.from_pretrained(device="cpu", t3_model="v3")
+    except TypeError:
+        model = ChatterboxMultilingualTTS.from_pretrained(device="cpu")
     parts = [model.generate(t, language_id="it").squeeze(0).cpu().numpy() for t in LINES]
     return [_save(_join(parts, model.sr), model.sr, out / "chatterbox-default")]
 
