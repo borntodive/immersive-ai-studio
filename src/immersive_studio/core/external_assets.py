@@ -39,6 +39,9 @@ class ExternalAsset(BaseModel):
     credit: str = Field(min_length=2)  # attribution line for end credits
     source_url: str = ""  # human-readable page describing the asset
     sha256: str = ""  # optional pin; when set the download must match
+    # verified copy shipped with the plugin (licence permitting); preferred over the network, so
+    # renders are reproducible even if the upstream file changes or disappears
+    mirror_path: str = ""
     notes: str = ""
 
     @field_validator("url")
@@ -83,6 +86,10 @@ class AssetFetcher:
     def get(self, asset: ExternalAsset) -> tuple[Path, str]:
         """Return (local path, sha256). Raises AssetUnavailable."""
         path = self._cached(asset)
+        mirror = Path(asset.mirror_path) if asset.mirror_path else None
+        if not path.exists() and mirror is not None and mirror.is_file():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(mirror.read_bytes())
         if not path.exists():
             if not self.allow_network and not asset.url.startswith("file:"):
                 raise AssetUnavailable(f"{asset.id}: network fetch disabled and not cached")
@@ -100,3 +107,16 @@ class AssetFetcher:
             path.unlink(missing_ok=True)
             raise AssetUnavailable(f"{asset.id}: sha256 mismatch (got {digest})")
         return path, digest
+
+
+def mirror(asset: ExternalAsset, fetch: Fetch | None = None) -> tuple[Path, str]:
+    """Download ``asset.url`` into ``asset.mirror_path`` (maintainer tool; run where the network is allowed)."""
+    if not asset.mirror_path:
+        raise ValueError(f"{asset.id} has no mirror_path")
+    data = (fetch or _urllib_fetch)(asset.url)
+    if not data or len(data) > MAX_BYTES:
+        raise AssetUnavailable(f"{asset.id}: bad download ({len(data)} bytes)")
+    dst = Path(asset.mirror_path)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_bytes(data)
+    return dst, hashlib.sha256(data).hexdigest()
