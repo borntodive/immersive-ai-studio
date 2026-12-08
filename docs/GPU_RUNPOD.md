@@ -24,19 +24,43 @@ ias run productions/saturn.yaml --quality draft --gpu runpod --allow-paid
 
 Consigliato anche lato RunPod: spend limit dell'account basso e `max workers = 1`.
 
-## Setup (una volta, lo fa Andrea)
+## Setup automatizzato (GitHub Actions + API RunPod)
 
-1. Account RunPod e credito (decisione di spesa: es. 10–20 USD per iniziare).
-2. Serverless → New Endpoint → **GitHub repo** `borntodive/immersive-ai-studio`, branch `main`,
-   Dockerfile `docker/gpu-worker/Dockerfile` (RunPod builda l'immagine: nessun registry da pagare).
-3. GPU: classe 24 GB (es. RTX 4090 / L4 / A5000). Max workers 1, idle timeout 5 s, FlashBoot attivo.
-4. Sul computer che lancia la pipeline:
-   ```bash
-   export RUNPOD_API_KEY=...            # Settings → API Keys (solo variabile d'ambiente, mai nel repo)
-   export IAS_RUNPOD_ENDPOINT=...       # ID dell'endpoint
-   export IAS_RUNPOD_EUR_PER_S=0.0005   # prezzo flex della GPU scelta, in EUR/s (verifica su runpod.io/pricing)
-   ```
-5. Prova a basso costo: `ias run productions/enchanted_forest.yaml --quality draft --gpu runpod --allow-paid --deliveries flat_2d --fps 12`.
+Andrea fa solo due cose, fuori dalla chat e fuori dal repo:
+
+1. Su RunPod: Settings → API Keys → chiave **Read/Write**; credito iniziale e spend limit basso (es. 20 USD).
+2. Su GitHub: Settings → Secrets and variables → Actions → secret `RUNPOD_API_KEY`.
+   Se l'immagine GHCR resta privata serve anche `GHCR_PULL_TOKEN` (PAT classic con solo `read:packages`);
+   in alternativa si rende pubblico il package `ias-gpu-worker` (non contiene segreti).
+
+Il resto lo fanno i workflow (avviati a mano, `workflow_dispatch`):
+
+| Workflow | Cosa fa | Costo |
+|---|---|---|
+| `gpu-worker` | builda `docker/gpu-worker`, push su GHCR, crea/aggiorna via API registry auth, template e endpoint serverless (`ias runpod deploy`: min 0 / max 1 worker, idle 5 s, FlashBoot, pool `ADA_24`) | gratis: l'endpoint scala a zero |
+| `gpu-render` | stima a secco (`ias run --estimate`), poi render Cycles sull'endpoint con `--allow-paid`; richiede `confirm = SPEND`; pubblica mp4, manifest e report sul branch `renders` e il contact sheet nel log | a pagamento, entro i tetti |
+
+Garanzie aggiuntive in CI: la spesa reale del mese viene letta dalla billing API di RunPod
+(`ias runpod spend`, USD contati 1:1 come EUR) e sommata al ledger prima di autorizzare; il prezzo
+per secondo usato nella stima è quello della GPU **più cara** del pool (`ias runpod price`).
+
+Comandi utili (con `RUNPOD_API_KEY` nell'ambiente):
+
+```bash
+ias runpod price --pool ADA_24      # USD/s serverless
+ias runpod spend                    # spesa serverless del mese
+ias runpod endpoint                 # ID dell'endpoint ias-gpu-worker
+ias run productions/saturn.yaml --quality draft --gpu runpod --deliveries flat_2d --estimate
+```
+
+### Setup manuale (alternativa, da un computer locale)
+
+```bash
+export RUNPOD_API_KEY=...            # mai nel repo
+export IAS_RUNPOD_ENDPOINT=$(ias runpod endpoint)
+export IAS_RUNPOD_EUR_PER_S=$(ias runpod price | python -c "import json,sys;print(json.load(sys.stdin)['usd_per_s'])")
+ias run productions/enchanted_forest.yaml --quality draft --gpu runpod --allow-paid --deliveries flat_2d --fps 12
+```
 
 ## Limiti attuali
 

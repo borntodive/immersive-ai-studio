@@ -1,9 +1,10 @@
-"""Command line: ias run | worker | schema | plugins."""
+"""Command line: ias run | estimate | worker | schema | plugins | runpod."""
 from __future__ import annotations
 
 import argparse
 import json
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -31,12 +32,30 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--monthly-cap", type=float, default=100.0)
     r.add_argument("--allow-paid", action="store_true", help="authorise paid providers (still capped)")
     r.add_argument("--external-workers", action="store_true", help="enqueue renders for `ias worker`")
+    r.add_argument("--external-spent", type=float, default=None,
+                   help="EUR already spent this month elsewhere (default: RunPod billing API when --gpu runpod)")
+    r.add_argument("--estimate", action="store_true", help="dry run: print the render cost estimate and exit")
     w = sub.add_parser("worker", help="run a render worker")
     w.add_argument("--workdir", default="studio-data")
     w.add_argument("--idle-exit", type=float, default=None)
     s = sub.add_parser("schema", help="write the USS JSON Schema")
     s.add_argument("out", nargs="?", default="schemas/uss.schema.json")
     sub.add_parser("plugins", help="list installed plugins")
+    rp = sub.add_parser("runpod", help="RunPod account automation (needs RUNPOD_API_KEY)")
+    rps = rp.add_subparsers(dest="rcmd", required=True)
+    d = rps.add_parser("deploy", help="create/update registry auth, template and serverless endpoint (free)")
+    d.add_argument("--image", required=True)
+    d.add_argument("--pool", default="ADA_24")
+    d.add_argument("--name", default="ias-gpu-worker")
+    d.add_argument("--max-workers", type=int, default=1)
+    d.add_argument("--registry-user", default=None)
+    d.add_argument("--registry-password-env", default="IAS_REGISTRY_PASSWORD",
+                   help="env var holding the registry password (never pass secrets as arguments)")
+    rps.add_parser("spend", help="this month's serverless spend (USD) from the billing API")
+    e = rps.add_parser("endpoint", help="print the endpoint id for a name")
+    e.add_argument("--name", default="ias-gpu-worker")
+    pr = rps.add_parser("price", help="serverless price for a GPU pool")
+    pr.add_argument("--pool", default="ADA_24")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
@@ -57,13 +76,24 @@ def main(argv: list[str] | None = None) -> int:
         Worker(Store(Path(a.workdir) / "studio.db")).serve(stop_after_idle_s=a.idle_exit)
         return 0
 
+    if a.cmd == "runpod":
+        return _runpod(a)
+
+    external = a.external_spent
+    if external is None and a.gpu == "runpod" and os.environ.get("RUNPOD_API_KEY"):
+        from .cloud.runpod_admin import RunPodAdmin
+        external = RunPodAdmin().month_spend_usd()  # USD counted 1:1 as EUR (conservative)
     cfg = StudioConfig(workdir=Path(a.workdir), monthly_cap_eur=a.monthly_cap, allow_paid=a.allow_paid,
+                       external_spent_month_eur=external or 0.0,
                        preview_scale=a.scale, render_fps=a.fps, supersample=a.aa,
                        enabled_plugins=a.plugins.split(",") if a.plugins else None,
                        deliveries=a.deliveries.split(",") if a.deliveries else None,
                        worker_mode="external" if a.external_workers else "inline",
                        quality=a.quality, gpu=a.gpu)
     prod = load_brief(a.brief)
+    if a.estimate:
+        print(json.dumps(Pipeline(cfg).estimate(prod), indent=2))
+        return 0
     try:
         res = Pipeline(cfg).run(prod)
     except PipelineBlocked as exc:
@@ -72,6 +102,22 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps({"run_id": res.run_id, "passed": res.report.passed, "exports": res.exports,
                       "costs": res.manifest["costs"], "report": str(res.run_dir / "quality_report.md")}, indent=2))
     return 0 if res.report.passed else 1
+
+
+def _runpod(a) -> int:
+    from .cloud.runpod_admin import RunPodAdmin
+    admin = RunPodAdmin()
+    if a.rcmd == "spend":
+        print(json.dumps({"month_spend_usd": round(admin.month_spend_usd(), 4)}))
+    elif a.rcmd == "endpoint":
+        print(admin.endpoint_id(a.name))
+    elif a.rcmd == "price":
+        print(json.dumps({"pool": a.pool, "usd_per_s": round(admin.pool_price_usd_per_s(a.pool), 8)}))
+    else:
+        pw = os.environ.get(a.registry_password_env) or None
+        print(json.dumps(admin.deploy(image=a.image, registry_user=a.registry_user, registry_password=pw,
+                                      pool=a.pool, name=a.name, max_workers=a.max_workers), indent=2))
+    return 0
 
 
 if __name__ == "__main__":
