@@ -72,9 +72,13 @@ class RunPodBackend:
         secs = self.estimate_seconds(width=width, height=height, frames=frames, eyes=eyes, quality=quality)
         return round(secs * self.price * 1.2, 4)  # 20 % safety margin
 
+    def health(self) -> dict:
+        """GET /health: worker and queue counts (free, runs no job)."""
+        return self.http("GET", f"{API}/{self.endpoint}/health", self._headers(), None)
+
     # transport -------------------------------------------------------------------
     def _headers(self) -> dict:
-        return {"authorization": self.api_key, "content-type": "application/json"}
+        return {"authorization": f"Bearer {self.api_key}", "content-type": "application/json"}
 
     def _submit(self, payload: dict) -> str:
         body = json.dumps({"input": payload}).encode()

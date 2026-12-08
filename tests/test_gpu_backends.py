@@ -41,8 +41,10 @@ class FakeRunPod:
         self.fail, self.never_finish, self.exec_ms = fail, never_finish, exec_ms
 
     def __call__(self, method, url, headers, body):
-        assert headers["authorization"] == "test-key"
+        assert headers["authorization"] == "Bearer test-key"
         self.calls.append((method, url))
+        if url.endswith("/health"):
+            return {"workers": {"idle": 0, "running": 0}, "jobs": {"inQueue": 0}}
         if url.endswith("/run"):
             jid = f"job{len(self.jobs)}"
             self.jobs[jid] = {"inp": json.loads(body)["input"], "polls": 0}
@@ -194,3 +196,9 @@ def test_real_blender_render(tmp_path, shared_runs, projection, eyes):
             assert img.shape[:2] == (h, w)
             # space shots are mostly black by design: require a clearly lit subject somewhere
             assert np.percentile(img, 99.5) > 40, f"{spec.id} {tag} looks empty"
+
+
+def test_runpod_health_uses_bearer_auth():
+    http = FakeRunPod()
+    assert _runpod(http).health()["jobs"]["inQueue"] == 0
+    assert http.calls[-1][1].endswith("/health")

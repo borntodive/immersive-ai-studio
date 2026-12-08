@@ -54,6 +54,8 @@ def main(argv: list[str] | None = None) -> int:
     rps.add_parser("spend", help="this month's serverless spend (USD) from the billing API")
     e = rps.add_parser("endpoint", help="print the endpoint id for a name")
     e.add_argument("--name", default="ias-gpu-worker")
+    h = rps.add_parser("health", help="endpoint worker/queue status (free, runs no job)")
+    h.add_argument("--name", default="ias-gpu-worker")
     pr = rps.add_parser("price", help="serverless price for a GPU pool")
     pr.add_argument("--pool", default="ADA_24")
     a = ap.parse_args(argv)
@@ -111,6 +113,9 @@ def _runpod(a) -> int:
         print(json.dumps({"month_spend_usd": round(admin.month_spend_usd(), 4)}))
     elif a.rcmd == "endpoint":
         print(admin.endpoint_id(a.name))
+    elif a.rcmd == "health":
+        from .render.runpod import RunPodBackend
+        print(json.dumps(RunPodBackend(endpoint_id=admin.endpoint_id(a.name)).health()))
     elif a.rcmd == "price":
         print(json.dumps({"pool": a.pool, "usd_per_s": round(admin.pool_price_usd_per_s(a.pool), 8)}))
     else:
