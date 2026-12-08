@@ -55,10 +55,14 @@ def test_pipeline_uses_kokoro_for_narration(tmp_path, monkeypatch):
     assert not [i for i in res.report.issues if i.code == "asset.placeholder" and i.subject == "tts"]
 
 
-def test_narration_overrun_is_reported(tmp_path, monkeypatch):
-    _fake_kokoro(monkeypatch, seconds_per_word=1.5)  # much slower than the screenplay timing
+def test_screenplay_is_timed_on_the_real_voice(tmp_path, monkeypatch):
+    _fake_kokoro(monkeypatch, seconds_per_word=1.5)  # much slower than the word-rate estimate
     res = Pipeline(make_config(tmp_path, deliveries=["flat_2d"])).run(load_brief(SATURN))
-    assert any(i.code == "audio.narration_overrun" for i in res.report.issues)
+    assert not any(i.code == "audio.narration_overrun" for i in res.report.issues)
+    brief = load_brief(SATURN)
+    for sc in brief.iter_scenes():
+        words = sum(len(n.text.split()) for n in sc.narration)
+        assert res.specs[sc.id].duration_s >= 1.5 * words  # the scene stretched to fit the voice-over
 
 
 def test_disabled_kokoro_falls_back(tmp_path, monkeypatch):

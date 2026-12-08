@@ -70,8 +70,9 @@ class TemplateLLM(_Local):
         rules = req.params.get("narrative_rules", [])
         lines = []
         t = 0.5
-        for text in scene.get("narration", []):
-            dur = max(1.0, len(text.split()) / WORDS_PER_SECOND)
+        measured = scene.get("narration_durations") or []  # real voice-over lengths when known
+        for i, text in enumerate(scene.get("narration", [])):
+            dur = float(measured[i]) if i < len(measured) else max(1.0, len(text.split()) / WORDS_PER_SECOND)
             lines.append({"text": text.strip(), "start_s": round(t, 2), "duration_s": round(dur, 2)})
             t += dur + 0.4
         narration_end = t

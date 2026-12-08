@@ -180,8 +180,12 @@ class Pipeline:
         # 1. screenplay (LLM provider + plugin narrative rules)
         rules = [r for p in prod.plugins for r in self.registry.get(p.id).narrative_rules()]
         for sc in prod.iter_scenes():
+            # voice-over first: the screenplay is timed on the real length of every narration line
+            durs = [round(probe_wav_s(Path(self._tts(run_id, ctx, prod, n.id, n.text, n.voice_id, run_dir))), 3)
+                    for n in sc.narration]
             payload = {"id": sc.id, "description": sc.description, "duration_s": sc.metadata["duration_s"],
-                       "narration": [n.text for n in sc.narration], "shots": sc.metadata["shots"]}
+                       "narration": [n.text for n in sc.narration], "narration_durations": durs,
+                       "shots": sc.metadata["shots"]}
             sp = self._stage(run_id, f"screenplay:{sc.id}", {"scene": payload, "rules": rules},
                              lambda payload=payload: self.hub.call(ctx, ProviderRequest(
                                  Capability.LLM, params={"task": "screenplay", "scene": payload,
@@ -461,6 +465,16 @@ class Pipeline:
         return issues
 
     # ------------------------------------------------------------------ assets
+    def _tts(self, run_id, ctx, prod: Production, clip_id: str, text: str, voice_id: str, run_dir: Path) -> str:
+        identity = prod.metadata.get("voices", {}).get(voice_id, voice_id)
+        engine = self.hub.select(Capability.TTS).id  # part of the cache key: a new voice engine re-renders
+        req = ProviderRequest(Capability.TTS, prompt=text, seed=prod.style.seed, identity=identity,
+                              out_dir=run_dir / "audio" / "voice",
+                              params={"clip_id": clip_id, "language": prod.metadata.get("language", "en")})
+        return self._stage(run_id, f"tts:{clip_id}", {"text": text, "voice": identity, "engine": engine},
+                           lambda: {"path": str(self.hub.call(ctx, req).outputs[0])},
+                           valid=self._files_exist("path"))["path"]
+
     def _assets(self, run_id, ctx, prod: Production, specs, run_dir: Path) -> dict:
         audio_dir = run_dir / "audio"
         voices = prod.metadata.get("voices", {})
@@ -470,13 +484,7 @@ class Pipeline:
         for sc in prod.iter_scenes():
             lines = sorted(sc.narration, key=lambda x: x.start_s)
             for k, n in enumerate(lines):
-                identity = voices.get(n.voice_id, n.voice_id)
-                req = ProviderRequest(Capability.TTS, prompt=n.text, seed=prod.style.seed, identity=identity,
-                                      out_dir=audio_dir / "voice",
-                                      params={"clip_id": n.id, "language": prod.metadata.get("language", "en")})
-                out = self._stage(run_id, f"tts:{n.id}", {"text": n.text, "voice": identity, "engine": tts_id},
-                                  lambda req=req: {"path": str(self.hub.call(ctx, req).outputs[0])},
-                                  valid=self._files_exist("path"))
+                out = {"path": self._tts(run_id, ctx, prod, n.id, n.text, n.voice_id, run_dir)}
                 cues.append({"path": out["path"], "start_s": offset + n.start_s, "gain": 1.0, "role": "narration"})
                 slot_end = lines[k + 1].start_s if k + 1 < len(lines) else specs[sc.id].duration_s
                 dur = probe_wav_s(Path(out["path"]))
