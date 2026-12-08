@@ -34,12 +34,16 @@ def _urllib(method: str, url: str, headers: dict, body: bytes | None) -> Any:
 
 
 def _items(resp: Any, key: str) -> list[dict]:
+    """List payload of a REST v2 list call (e.g. {"endpoints": [...], "pagination": {...}})."""
     if isinstance(resp, list):
         return resp
+    if not isinstance(resp, dict):
+        return []
     for k in (key, "items", "data"):
-        if isinstance(resp, dict) and isinstance(resp.get(k), list):
+        if isinstance(resp.get(k), list):
             return resp[k]
-    return []
+    lists = [v for v in resp.values() if isinstance(v, list) and all(isinstance(x, dict) for x in v)]
+    return lists[0] if len(lists) == 1 else []
 
 
 class RunPodAdmin:
@@ -83,7 +87,7 @@ class RunPodAdmin:
     def _find_endpoint(self, name: str, template_id: str | None = None) -> dict | None:
         # RunPod decorates endpoint names (e.g. "ias-gpu-worker -fb" with FlashBoot), so match
         # the first token, or the template the endpoint was created from
-        for x in _items(self._call("GET", "/serverless"), "serverless"):
+        for x in _items(self._call("GET", "/serverless"), "endpoints"):
             if (x.get("name") or "").split(" ")[0] == name or (template_id and x.get("templateId") == template_id):
                 return x
         return None
@@ -93,6 +97,13 @@ class RunPodAdmin:
         if not found:
             raise RunPodAdminError(f"no serverless endpoint named {name!r}; run `ias runpod deploy` first")
         return found["id"]
+
+    def inventory(self) -> dict:
+        """Names and ids of the account's endpoints and templates (no secrets)."""
+        return {"endpoints": [{"id": x.get("id"), "name": x.get("name")}
+                              for x in _items(self._call("GET", "/serverless"), "endpoints")],
+                "templates": [{"id": x.get("id"), "name": x.get("name")}
+                              for x in _items(self._call("GET", "/templates"), "templates")]}
 
     def ensure_registry(self, name: str, username: str, password: str) -> str:
         found = self._find("/registries", "registries", name)
