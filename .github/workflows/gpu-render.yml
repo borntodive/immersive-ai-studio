@@ -55,6 +55,12 @@ jobs:
         with:
           python-version: "3.12"
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng sox libsox-fmt-all
+      - name: Install ACE-Step 1.5 music (own uv environment, runs on CPU, free)
+        run: |
+          pip install uv
+          git clone --depth 1 https://github.com/ace-step/ACE-Step-1.5 "$RUNNER_TEMP/ace"
+          (cd "$RUNNER_TEMP/ace" && uv sync)
+          echo "IAS_ACE_STEP_DIR=$RUNNER_TEMP/ace" >> "$GITHUB_ENV"
       - name: Install (incl. Qwen3-TTS + Kokoro fallback on CPU torch, free)
         run: |
           pip install torch --index-url https://download.pytorch.org/whl/cpu
