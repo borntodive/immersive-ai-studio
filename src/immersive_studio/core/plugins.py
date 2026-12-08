@@ -80,6 +80,7 @@ class Plugin(Protocol):
     def validators(self) -> list[Validator]: ...
     def narrative_rules(self) -> list[str]: ...
     def presets(self) -> list[ProductionPreset]: ...
+    def reference_assets(self) -> list[ExternalAsset]: ...  # for `ias assets list|mirror`
 
 
 class BasePlugin:
@@ -95,6 +96,7 @@ class BasePlugin:
     def validators(self): return []
     def narrative_rules(self): return []
     def presets(self): return []
+    def reference_assets(self): return []
 
 
 class PluginError(RuntimeError):

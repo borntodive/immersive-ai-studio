@@ -166,6 +166,12 @@ class AstronomyPlugin(BasePlugin):
         return ["Every numeric statement must cite a FactualClaim backed by a ReferenceSource.",
                 "Disclose any time-lapse or scale exaggeration on screen or in narration."]
 
+    def reference_assets(self):
+        out = []
+        for tex in TEXTURES.values():
+            out += list(tex["globe"].values()) + ([tex["rings"]] if "rings" in tex else [])
+        return out
+
     def presets(self):
         return [ProductionPreset("planetarium_fulldome", "Fulldome planetarium show", ["fulldome", "flat_2d"]),
                 ProductionPreset("vr_documentary", "Stereo VR documentary", ["vr360", "vr180", "flat_2d"])]

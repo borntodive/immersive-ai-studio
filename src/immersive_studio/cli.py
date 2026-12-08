@@ -41,6 +41,9 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("schema", help="write the USS JSON Schema")
     s.add_argument("out", nargs="?", default="schemas/uss.schema.json")
     sub.add_parser("plugins", help="list installed plugins")
+    asp = sub.add_parser("assets", help="licensed reference assets declared by plugins")
+    asp.add_argument("action", choices=["list", "mirror"])
+    asp.add_argument("--missing-only", action="store_true", help="mirror: skip assets already mirrored")
     rp = sub.add_parser("runpod", help="RunPod account automation (needs RUNPOD_API_KEY)")
     rps = rp.add_subparsers(dest="rcmd", required=True)
     d = rps.add_parser("deploy", help="create/update registry auth, template and serverless endpoint (free)")
@@ -81,6 +84,22 @@ def main(argv: list[str] | None = None) -> int:
 
     if a.cmd == "runpod":
         return _runpod(a)
+    if a.cmd == "assets":
+        from .core.external_assets import mirror
+        reg = PluginRegistry().discover()
+        for pid in reg.ids:
+            for asset in reg.get(pid).reference_assets():
+                row = {"plugin": pid, **asset.model_dump(include={"id", "url", "license", "sha256", "mirror_path"})}
+                if a.action == "mirror" and asset.mirror_path:
+                    if a.missing_only and Path(asset.mirror_path).exists():
+                        continue
+                    try:
+                        path, digest = mirror(asset)
+                        row.update(mirrored=str(path), mirrored_sha256=digest)
+                    except Exception as exc:  # keep going: one missing upstream file must not block the rest
+                        row.update(error=str(exc))
+                print(json.dumps(row))
+        return 0
 
     external = a.external_spent
     if external is None and a.gpu == "runpod" and os.environ.get("RUNPOD_API_KEY"):

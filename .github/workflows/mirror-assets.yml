@@ -1,0 +1,41 @@
+name: mirror-assets
+# Downloads licensed reference assets declared by plugins (`ias assets mirror`) and pushes them on a
+# new branch, so a reviewed PR can pin their sha256. Free; no paid service involved.
+on:
+  workflow_dispatch:
+    inputs:
+      missing_only:
+        description: "only assets not mirrored yet"
+        default: "true"
+permissions:
+  contents: write
+defaults:
+  run:
+    shell: bash
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MISSING: ${{ inputs.missing_only }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - name: Mirror
+        run: |
+          ias assets mirror $([ "$MISSING" = "true" ] && echo --missing-only) | tee mirrored.jsonl
+          cat mirrored.jsonl >> "$GITHUB_STEP_SUMMARY"
+      - name: Push branch
+        run: |
+          BR="assets-mirror-${{ github.run_id }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BR"
+          git add -A src/ias_plugins/*/assets
+          git diff --cached --quiet && { echo "nothing to mirror"; exit 0; }
+          git commit -qm "Mirror licensed reference assets (run ${{ github.run_id }})"
+          git push origin "$BR"
+          echo "Pushed $BR" >> "$GITHUB_STEP_SUMMARY"

@@ -67,6 +67,18 @@ def test_fetcher_caches_and_verifies_hash(tmp_path, maps):
             ExternalAsset(id="n", url="https://example.org/a.jpg", license="PD", credit="cc"))
 
 
+def test_mirror_is_preferred_and_verified(tmp_path, maps):
+    def no_network(url):
+        raise AssertionError("network must not be used when a mirror exists")
+
+    a = ExternalAsset(id="m", url="https://example.org/a.png", license="CC BY 4.0", credit="cc",
+                      mirror_path=str(maps[0]))
+    path, digest = AssetFetcher(tmp_path / "c", fetch=no_network, allow_network=False).get(a)
+    assert path.read_bytes() == maps[0].read_bytes()
+    with pytest.raises(AssetUnavailable, match="sha256"):
+        AssetFetcher(tmp_path / "c2", fetch=no_network).get(a.model_copy(update={"sha256": "1" * 64}))
+
+
 def test_equirect_and_radial_conventions(maps):
     ident = WorldXf(np.eye(3), np.zeros(3), 1.0)
     tex = {"g": str(maps[0]), "r": str(maps[1])}
@@ -112,8 +124,11 @@ def test_pipeline_binds_textures_with_credits(tmp_path, monkeypatch, maps):
     assert "credits" in base.manifest and base.manifest["credits"] == []
 
 
-def test_unavailable_asset_falls_back_with_warning(tmp_path):
-    # tests run with fetch_external_assets=False and the real https URLs: no download possible
+def test_unavailable_asset_falls_back_with_warning(tmp_path, monkeypatch):
+    # fetch_external_assets=False, no mirrored copy: no image can be obtained
+    tex = astro_data.TEXTURES["saturn"]
+    monkeypatch.setitem(tex, "globe", {k: v.model_copy(update={"mirror_path": ""}) for k, v in tex["globe"].items()})
+    monkeypatch.setitem(tex, "rings", tex["rings"].model_copy(update={"mirror_path": ""}))
     res = Pipeline(make_config(tmp_path, deliveries=["flat_2d"])).run(load_brief(SATURN))
     assert res.report.passed
     codes = [i.code for i in res.report.issues if i.severity == "warning"]
