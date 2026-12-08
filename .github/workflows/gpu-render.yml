@@ -80,7 +80,9 @@ jobs:
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
         run: |
           IMG=$(ias runpod image); TAG=${IMG##*:}
-          NEED=$(git log -1 --format=%H -- src docker pyproject.toml)
+          NEED=$(git log -1 --format=%H -- src docker pyproject.toml \
+            ':(exclude)src/immersive_studio/providers' ':(exclude)src/immersive_studio/workers/ace_step_cli.py')
+          # providers (voice, music, LLM) run on this runner, never inside the GPU worker
           echo "deployed=$TAG worker code=$NEED"
           git merge-base --is-ancestor "$NEED" "$TAG" 2>/dev/null || {
             echo "::error::RunPod worker image $TAG predates worker code $NEED: run the gpu-worker workflow first"; exit 1; }

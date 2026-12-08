@@ -368,7 +368,7 @@ class AceStepMusic(_Local):
     def run(self, req: ProviderRequest) -> ProviderResult:
         dur = float(req.params.get("duration_s", 10))
         gen = int(min(self.MAX_S, max(self.MIN_S, math.ceil(dur) + self.TAIL_S)))
-        out_dir = req.out_dir
+        out_dir = req.out_dir.resolve()  # the subprocess runs inside the ACE-Step checkout: absolute paths only
         out_dir.mkdir(parents=True, exist_ok=True)
         raw = out_dir / "ace-step-raw.wav"
         caption = self.caption_for(req.params)
