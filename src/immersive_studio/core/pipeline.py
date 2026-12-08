@@ -23,7 +23,7 @@ import jsonschema
 import numpy as np
 from PIL import Image
 
-from ..delivery.audio import mix
+from ..delivery.audio import mix, probe_wav_s
 from ..delivery.encode import encode, pack_frames, probe_duration
 from ..delivery.interactive import build_package
 from ..delivery.interop import to_usda
@@ -71,7 +71,8 @@ class StudioConfig:
     external_spent_month_eur: float = 0.0
     fetch_external_assets: bool = True  # download licensed reference assets (cached under workdir)
     provider_preferences: dict[str, list[str]] = field(default_factory=lambda: {
-        "llm": ["local.template_llm"], "tts": ["local.system_tts", "local.placeholder_tts"]})
+        "llm": ["local.template_llm"], "tts": ["local.kokoro_tts", "local.system_tts",
+                                                          "local.placeholder_tts"]})
 
 
 @dataclass
@@ -258,7 +259,8 @@ class Pipeline:
             # QA on rendered output
             report.issues += self._qa_render(prod, specs, fmt, prof, scene_dirs, out, audio)
 
-        # 7. QA: placeholders, voices, costs
+        # 7. QA: placeholders, voices, audio timing, costs
+        report.issues += getattr(self, "audio_issues", [])
         report.issues += continuity.check_voices(self.hub.log)
         for e in self.hub.log:
             if e["placeholder"]:
@@ -463,23 +465,33 @@ class Pipeline:
         audio_dir = run_dir / "audio"
         voices = prod.metadata.get("voices", {})
         cues, offset = [], 0.0
+        tts_id = self.hub.select(Capability.TTS).id  # part of the cache key: a new voice engine re-renders
+        self.audio_issues: list[QualityIssue] = []
         for sc in prod.iter_scenes():
-            for n in sc.narration:
+            lines = sorted(sc.narration, key=lambda x: x.start_s)
+            for k, n in enumerate(lines):
                 identity = voices.get(n.voice_id, n.voice_id)
                 req = ProviderRequest(Capability.TTS, prompt=n.text, seed=prod.style.seed, identity=identity,
                                       out_dir=audio_dir / "voice",
                                       params={"clip_id": n.id, "language": prod.metadata.get("language", "en")})
-                out = self._stage(run_id, f"tts:{n.id}", {"text": n.text, "voice": identity},
+                out = self._stage(run_id, f"tts:{n.id}", {"text": n.text, "voice": identity, "engine": tts_id},
                                   lambda req=req: {"path": str(self.hub.call(ctx, req).outputs[0])},
                                   valid=self._files_exist("path"))
                 cues.append({"path": out["path"], "start_s": offset + n.start_s, "gain": 1.0, "role": "narration"})
+                slot_end = lines[k + 1].start_s if k + 1 < len(lines) else specs[sc.id].duration_s
+                dur = probe_wav_s(Path(out["path"]))
+                if n.start_s + dur > slot_end + 0.05:
+                    self.audio_issues.append(QualityIssue(
+                        severity="warning", code="audio.narration_overrun", subject=n.id, origin=tts_id,
+                        message=f"line lasts {dur:.2f}s but its slot is {slot_end - n.start_s:.2f}s "
+                                f"(overlaps the next cue / scene cut)"))
             for d in sc.dialogue:
                 ch = prod.character(d.character_id)
                 identity = voices.get(ch.voice_id, ch.voice_id or ch.continuity_id)
                 req = ProviderRequest(Capability.TTS, prompt=d.text, seed=prod.style.seed, identity=identity,
                                       out_dir=audio_dir / "voice",
                                       params={"clip_id": d.id, "language": prod.metadata.get("language", "en")})
-                out = self._stage(run_id, f"tts:{d.id}", {"text": d.text, "voice": identity},
+                out = self._stage(run_id, f"tts:{d.id}", {"text": d.text, "voice": identity, "engine": tts_id},
                                   lambda req=req: {"path": str(self.hub.call(ctx, req).outputs[0])},
                                   valid=self._files_exist("path"))
                 cue = next(c for c in specs[sc.id].audio if c.id == d.id)

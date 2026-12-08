@@ -23,6 +23,11 @@ def read_wav(path: Path) -> np.ndarray:
     return data
 
 
+def probe_wav_s(path: Path) -> float:
+    with wave.open(str(path), "rb") as w:
+        return w.getnframes() / float(w.getframerate())
+
+
 def mix(cues: list[dict], duration_s: float, out_dir: Path) -> dict:
     """cues: {path, start_s, gain, role, position?}. Writes master.wav (stereo) and ambix.wav (4ch FOA)."""
     n = int(math.ceil(duration_s * RATE))
