@@ -41,6 +41,10 @@ CREATE TABLE IF NOT EXISTS costs (
   id TEXT PRIMARY KEY, run_id TEXT, production_id TEXT, provider TEXT, capability TEXT,
   estimated REAL, actual REAL, status TEXT, month TEXT, created REAL
 );
+CREATE TABLE IF NOT EXISTS billed_jobs (
+  remote_id TEXT PRIMARY KEY, run_id TEXT, job_id TEXT, cost_record TEXT,
+  cost_eur REAL, billed_ms INTEGER, created REAL
+);
 """
 
 
@@ -116,7 +120,15 @@ class Store:
         return [dict(stage=r[0], status=r[1], input_hash=r[2], error=r[3]) for r in rows]
 
     # jobs (worker queue) -----------------------------------------------------
-    def enqueue(self, job_id: str, run_id: str, kind: str, payload: dict) -> None:
+    def enqueue(self, job_id: str, run_id: str, kind: str, payload: dict, *,
+                requeue_failed: bool = True, reclaim_from: str | None = None) -> None:
+        """Queue a job; an existing id is kept as is (``done`` stays done) except that
+
+        * a ``failed`` job is re-queued with fresh attempts (enqueueing again is an explicit new
+          request, e.g. a new spend approval), unless ``requeue_failed`` is False;
+        * a ``running`` job held by worker ``reclaim_from`` is re-queued: that worker died mid-job
+          (e.g. the inline worker of a crashed process).
+        """
         now = time.time()
         with self.tx() as db:
             db.execute(
@@ -124,6 +136,12 @@ class Store:
                 "VALUES (?,?,?,?,?,?,?)",
                 (job_id, run_id, kind, json.dumps(payload, default=str), "queued", now, now),
             )
+            if requeue_failed:
+                db.execute("UPDATE jobs SET status='queued', attempts=0, error='', updated=? "
+                           "WHERE id=? AND status='failed'", (now, job_id))
+            if reclaim_from is not None:
+                db.execute("UPDATE jobs SET status='queued', attempts=0, updated=? "
+                           "WHERE id=? AND status='running' AND worker=?", (now, job_id, reclaim_from))
 
     def claim_job(self, worker: str, kinds: list[str] | None = None) -> dict | None:
         with self.tx() as db:
@@ -142,6 +160,9 @@ class Store:
         return dict(id=row[0], run_id=row[1], kind=row[2], payload=json.loads(row[3]), attempts=row[4] + 1)
 
     def finish_job(self, job_id: str, result: dict | None = None, error: str = "", max_attempts: int = 3) -> None:
+        """Record a job outcome. On error the job is re-queued until ``max_attempts`` (pass 1 for
+        jobs that must not be retried automatically, e.g. paid ones); ``result`` is stored either way
+        (on error it carries what was already done/billed)."""
         with self.tx() as db:
             if error:
                 attempts = db.execute("SELECT attempts FROM jobs WHERE id=?", (job_id,)).fetchone()[0]
@@ -163,6 +184,38 @@ class Store:
         rows = self.q(f"SELECT id, kind, status, result, error FROM jobs WHERE id IN ({','.join('?' * len(ids))})",
                       tuple(ids))
         return [dict(id=r[0], kind=r[1], status=r[2], result=json.loads(r[3] or "{}"), error=r[4]) for r in rows]
+
+    # billed remote work ------------------------------------------------------
+    def commit_billed(self, cost_record: str, run_id: str, items: list[dict], extra_eur: float = 0.0,
+                      release_if_zero: bool = False) -> float:
+        """Settle cost reservation ``cost_record`` with remote work not yet in the ledger.
+
+        ``items`` are ``{"id", "cost_eur", "billed_ms", "job_id"}`` with a globally unique remote
+        ``id``; ids already settled (by any earlier run) are ignored, so reporting the same remote
+        job again never double-counts it. Recording the ids and committing the amount happen in ONE
+        transaction: a crash can neither drop a billed job nor count it twice. ``extra_eur`` is
+        added for work without remote ids. Returns the amount committed.
+        """
+        now = time.time()
+        total = float(extra_eur)
+        with self.tx() as db:
+            for it in items:
+                cur = db.execute(
+                    "INSERT OR IGNORE INTO billed_jobs VALUES (?,?,?,?,?,?,?)",
+                    (str(it["id"]), run_id, it.get("job_id", ""), cost_record, float(it.get("cost_eur") or 0.0),
+                     int(it.get("billed_ms") or 0), now),
+                )
+                if cur.rowcount:
+                    total += float(it.get("cost_eur") or 0.0)
+            total = round(total, 4)
+            status = "released" if release_if_zero and total == 0 else "committed"
+            db.execute("UPDATE costs SET status=?, actual=? WHERE id=?", (status, total, cost_record))
+        return total
+
+    def billed(self, run_id: str) -> list[dict]:
+        rows = self.q("SELECT remote_id, job_id, cost_record, cost_eur, billed_ms FROM billed_jobs "
+                      "WHERE run_id=? ORDER BY created, remote_id", (run_id,))
+        return [dict(id=r[0], job_id=r[1], cost_record=r[2], cost_eur=r[3], billed_ms=r[4]) for r in rows]
 
     # artifacts ---------------------------------------------------------------
     def add_artifact(self, art_id: str, run_id: str, kind: str, uri: str, sha256: str, meta: dict | None = None) -> None:
