@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "models": {
+    "voice_design": {
+      "repo": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
+      "revision": "5ecdb67327fd37bb2e042aab12ff7391903235d3",
+      "license": "Apache-2.0",
+      "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
+      "path": "/opt/models/qwen3-tts-1.7b-voicedesign",
+      "includes": "model + speech_tokenizer/ (Qwen3-TTS-Tokenizer-12Hz, Apache-2.0)"
+    },
+    "tts": {
+      "repo": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+      "revision": "fd4b254389122332181a7c3db7f27e918eec64e3",
+      "license": "Apache-2.0",
+      "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+      "path": "/opt/models/qwen3-tts-1.7b-base",
+      "includes": "model + speech_tokenizer/ (Qwen3-TTS-Tokenizer-12Hz, Apache-2.0)"
+    },
+    "music": {
+      "repo": "ACE-Music/Ace-Step1.5",
+      "revision": "19671f406d603126926c1b7e2adc169acbcade22",
+      "license": "MIT",
+      "url": "https://huggingface.co/ACE-Music/Ace-Step1.5",
+      "path": "/opt/ace-step/checkpoints",
+      "allow_patterns": ["acestep-v15-turbo/*", "vae/*", "Qwen3-Embedding-0.6B/*"],
+      "includes": "acestep-v15-turbo DiT (MIT), vae (MIT), Qwen3-Embedding-0.6B text encoder (Apache-2.0, upstream https://huggingface.co/Qwen/Qwen3-Embedding-0.6B); the 5Hz LM is not baked (unused: thinking=False)",
+      "code": {
+        "repo": "https://github.com/ACE-Music/ACE-Step-1.5",
+        "revision": "ca1e85fe9430179831e6bc6be790c332190a3866",
+        "license": "MIT"
+      }
+    }
+  },
+  "packages": {
+    "qwen-tts": {"version": "0.1.1", "license": "Apache-2.0", "url": "https://github.com/QwenLM/Qwen3-TTS"},
+    "runpod": {"version": "1.9.1", "license": "MIT", "url": "https://github.com/runpod/runpod-python"}
+  }
+}

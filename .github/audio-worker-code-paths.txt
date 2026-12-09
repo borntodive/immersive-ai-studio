@@ -1,0 +1,11 @@
+# Code baked into the RunPod audio worker image (endpoint ias-audio-worker). A paid audio job must not
+# run on an image older than the last commit touching any of these (same rule as worker-code-paths.txt);
+# tests/test_audio_worker_paths.py keeps the list honest.
+docker/audio-worker
+pyproject.toml
+src/immersive_studio/__init__.py
+src/immersive_studio/workers/__init__.py
+src/immersive_studio/workers/audio_handler.py
+src/immersive_studio/workers/audio_engines.py
+src/immersive_studio/workers/ace_step_server.py
+src/immersive_studio/workers/ace_step_cli.py

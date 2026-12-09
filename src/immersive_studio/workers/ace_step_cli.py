@@ -10,10 +10,20 @@ import sys
 from pathlib import Path
 
 
+def generation_inputs(caption: str, duration_s: int, seed: int, steps: int):
+    """(GenerationParams, GenerationConfig) for one instrumental text2music take. Shared with the
+    RunPod audio worker (ace_step_server.py) so local and remote music use the same settings."""
+    from acestep.inference import GenerationConfig, GenerationParams
+    params = GenerationParams(task_type="text2music", caption=caption, lyrics="[Instrumental]",
+                              instrumental=True, duration=int(duration_s), seed=int(seed),
+                              inference_steps=int(steps), shift=3.0, thinking=False)
+    return params, GenerationConfig(batch_size=1, use_random_seed=False, audio_format="wav")
+
+
 def main(job_path: str) -> None:
     job = json.loads(Path(job_path).read_text())
     from acestep.handler import AceStepHandler
-    from acestep.inference import GenerationConfig, GenerationParams, generate_music
+    from acestep.inference import generate_music
     from acestep.llm_inference import LLMHandler
 
     root = Path(job["root"])
@@ -30,10 +40,7 @@ def main(job_path: str) -> None:
                        backend="pt", device=device)
     except Exception as exc:  # the LM only plans; text2music with thinking=False runs without it
         print("LM unavailable:", exc)
-    params = GenerationParams(task_type="text2music", caption=job["caption"], lyrics="[Instrumental]",
-                              instrumental=True, duration=int(job["duration_s"]), seed=int(job.get("seed", 42)),
-                              inference_steps=int(job.get("steps", 8)), shift=3.0, thinking=False)
-    config = GenerationConfig(batch_size=1, use_random_seed=False, audio_format="wav")
+    params, config = generation_inputs(job["caption"], job["duration_s"], job.get("seed", 42), job.get("steps", 8))
     out = Path(job["out"])
     res = generate_music(dit, llm, params, config, save_dir=str(out.parent / "_ace_tmp"))
     if not res.success:
