@@ -82,7 +82,7 @@ def planetary_system(params: dict[str, Any], ctx: TemplateContext) -> TemplateRe
     sky = {"type": "starfield", "zenith": "#000000", "horizon": "#020308", "ambient": 0.02, "star_density": 0.0018}
     if params.get("reference_sky", params.get("reference_textures", True)):
         sky.update(texture=TextureMap(asset_id=SKY.id, mapping="equirect"),
-                   texture_strength=float(params.get("sky_strength", 1.2)))
+                   texture_strength=float(params.get("sky_strength", 3.0)))
         assets.append(SKY)
     return TemplateResult(
         nodes=nodes, animations=anims, external_assets=assets,

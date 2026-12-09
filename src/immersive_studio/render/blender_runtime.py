@@ -298,7 +298,10 @@ def make_world(sky):
         env.interpolation = "Cubic"
         env.projection = "EQUIRECTANGULAR"
         links.new(env.outputs["Color"], bg.inputs["Color"])
-        bg.inputs["Strength"].default_value = float(sky.get("texture_strength", 1.0))
+        # seen by the camera only: a backdrop at infinity must not light the scene (the key light does)
+        lp = nodes.new("ShaderNodeLightPath")
+        k = float(sky.get("texture_strength", 1.0))
+        links.new(_math(nodes, links, "MULTIPLY", lp.outputs["Is Camera Ray"], vb=k), bg.inputs["Strength"])
         return
     ramp = _ramp(nodes, [(0.0, rgba(sky["horizon"])), (1.0, rgba(sky["zenith"]))])
     if sky["type"] == "color":
