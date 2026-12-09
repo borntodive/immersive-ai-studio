@@ -242,3 +242,13 @@ def test_raycast_sky_texture_convention(maps):
     # Blender environment convention: u = atan2(z, x)/2pi + 0.5 -> +Z at u=0.75 (blue), -Z at u=0.25 (red)
     col = rc._sky(spec, np.array([[0.0, 0.0, 1.0], [0.0, 0.0, -1.0]]))
     assert col[0, 2] > 0.9 and col[0, 0] < 0.1 and col[1, 0] > 0.9 and col[1, 2] < 0.1
+
+
+def test_blender_job_keeps_the_sky_texture(maps):
+    from immersive_studio.core.uss import CameraSpec, SceneSpec, Sky
+    from immersive_studio.render.base import BlenderBackend
+    spec = SceneSpec(id="t", duration_s=1.0, cameras=[CameraSpec(id="cam", position=(0, 0, 0), target=(0, 0, -1))],
+                     sky=Sky(texture=TextureMap(asset_id="s", mapping="equirect")))
+    job = BlenderBackend.job(spec, projection="perspective", eyes=(0,), width=8, height=8, frames=[0],
+                             out_dir=Path("/tmp"), quality={}, textures={"s": str(maps[0]), "unused": str(maps[1])})
+    assert set(job["textures"]) == {"s"}
