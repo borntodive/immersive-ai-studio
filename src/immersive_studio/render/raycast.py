@@ -249,6 +249,7 @@ class PreviewRaycaster:
         o = rays.origins.reshape(-1, 3)
         d = rays.dirs.reshape(-1, 3)
         xfs = world_transforms(spec)
+        self._textures = textures or {}
         prims = [Prim(n, xfs[n.id], textures) for n in spec.nodes
                  if n.visible and not isinstance(n.geometry, Empty)]
         color = self._trace(spec, prims, o, d)
@@ -259,6 +260,11 @@ class PreviewRaycaster:
 
     def _sky(self, spec: SceneSpec, d: np.ndarray) -> np.ndarray:
         sky = spec.sky
+        path = getattr(self, "_textures", {}).get(sky.texture.asset_id) if sky.texture else None
+        if path:  # equirect background seen from inside (Blender environment-texture convention)
+            lat = np.arcsin(np.clip(d[:, 1], -1, 1))
+            lon = np.arctan2(d[:, 2], d[:, 0])
+            return sample(load_texture(path), lon / (2 * np.pi) + 0.5, lat / np.pi + 0.5)[:, :3] * sky.texture_strength
         if sky.type == "color":
             return np.tile(hex_rgb(sky.zenith), (d.shape[0], 1))
         h = np.clip(d[:, 1], -1, 1)

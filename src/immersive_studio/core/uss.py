@@ -181,6 +181,11 @@ class Sky(_M):
     horizon: str = "#8090b0"
     star_density: float = 0.0015
     ambient: float = 0.08
+    # optional equirect background image (resolved by the pipeline from a licensed external asset);
+    # when bound it replaces the procedural gradient/stars. Viewed from inside, as Blender's
+    # environment texture: v = latitude, u = longitude running opposite to sphere textures.
+    texture: TextureMap | None = None
+    texture_strength: float = Field(default=1.0, ge=0.0)
 
 
 class Keyframe(_M):

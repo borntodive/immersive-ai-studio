@@ -288,6 +288,21 @@ def make_world(sky):
     tc = nodes.new("ShaderNodeTexCoord")
     sep = nodes.new("ShaderNodeSeparateXYZ")
     links.new(tc.outputs["Generated"], sep.inputs[0])
+    tex = sky.get("texture")
+    path = TEXTURES.get(tex["asset_id"]) if tex else None
+    if path and os.path.exists(path):
+        # equirect background; the default vector of an environment texture is the view direction,
+        # which matches raycast.py (USS -> Blender axes x, -z, y)
+        env = nodes.new("ShaderNodeTexEnvironment")
+        env.image = bpy.data.images.load(path, check_existing=True)
+        env.interpolation = "Cubic"
+        env.projection = "EQUIRECTANGULAR"
+        links.new(env.outputs["Color"], bg.inputs["Color"])
+        # seen by the camera only: a backdrop at infinity must not light the scene (the key light does)
+        lp = nodes.new("ShaderNodeLightPath")
+        k = float(sky.get("texture_strength", 1.0))
+        links.new(_math(nodes, links, "MULTIPLY", lp.outputs["Is Camera Ray"], vb=k), bg.inputs["Strength"])
+        return
     ramp = _ramp(nodes, [(0.0, rgba(sky["horizon"])), (1.0, rgba(sky["zenith"]))])
     if sky["type"] == "color":
         bg.inputs["Color"].default_value = rgba(sky["zenith"])

@@ -119,6 +119,8 @@ class BlenderBackend:
             textures: dict[str, str] | None = None) -> dict:
         """``textures``: asset id -> local image path (only ids referenced by the scene are kept)."""
         used = {n.material.texture.asset_id for n in spec.nodes if n.material.texture}
+        if spec.sky.texture is not None:
+            used.add(spec.sky.texture.asset_id)
         return {"uss": json.loads(spec.to_json()), "projection": projection, "eyes": list(eyes),
                 "width": int(width), "height": int(height), "frames": list(frames), "fps": spec.fps,
                 "out_dir": str(out_dir), "quality": quality,

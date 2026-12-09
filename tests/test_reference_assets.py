@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+import ias_plugins.astronomy as astro_plugin
 import ias_plugins.astronomy.data as astro_data
 from immersive_studio.core.brief import load_brief
 from immersive_studio.core.external_assets import AssetFetcher, AssetUnavailable, ExternalAsset
@@ -96,7 +97,15 @@ def test_equirect_and_radial_conventions(maps):
     assert col[1, 1] > 0.9
 
 
+def _saturn_only(monkeypatch):
+    """Keep these tests about the planet: no moon maps, and a sky map that cannot be obtained."""
+    for moon in ("mimas", "enceladus"):
+        monkeypatch.delitem(astro_data.TEXTURES, moon, raising=False)
+    monkeypatch.setattr(astro_plugin, "SKY", astro_data.SKY.model_copy(update={"mirror_path": ""}))
+
+
 def _saturn_with(monkeypatch, maps):
+    _saturn_only(monkeypatch)
     tex = astro_data.TEXTURES["saturn"]
     monkeypatch.setitem(tex, "globe", {"2k": _asset("saturn-globe-2k", maps[0])})
     monkeypatch.setitem(tex, "rings", _asset("saturn-rings", maps[1]))
@@ -126,15 +135,17 @@ def test_pipeline_binds_textures_with_credits(tmp_path, monkeypatch, maps):
 
 def test_unavailable_asset_falls_back_with_warning(tmp_path, monkeypatch):
     # fetch_external_assets=False, no mirrored copy: no image can be obtained
+    _saturn_only(monkeypatch)
     tex = astro_data.TEXTURES["saturn"]
     monkeypatch.setitem(tex, "globe", {k: v.model_copy(update={"mirror_path": ""}) for k, v in tex["globe"].items()})
     monkeypatch.setitem(tex, "rings", tex["rings"].model_copy(update={"mirror_path": ""}))
     res = Pipeline(make_config(tmp_path, deliveries=["flat_2d"])).run(load_brief(SATURN))
     assert res.report.passed
     codes = [i.code for i in res.report.issues if i.severity == "warning"]
-    assert codes.count("asset.unavailable") == 2
+    assert codes.count("asset.unavailable") == 3  # globe, rings, sky
     spec = next(iter(res.specs.values()))
     assert all(n.material.texture is None for n in spec.nodes)  # never an untracked image
+    assert spec.sky.texture is None
     uss = json.loads(next(res.run_dir.joinpath("uss").glob("*.uss.json")).read_text())
     assert all(n["material"]["texture"] is None for n in uss["nodes"])
 
@@ -160,7 +171,8 @@ def test_real_reference_textures_render(tmp_path):
     pipe = Pipeline(make_config(tmp_path / "wd", fetch_external_assets=True, deliveries=["flat_2d"]))
     est = pipe.estimate(load_brief(SATURN))
     assert est["frames"] > 0
-    assert {c["asset"] for c in pipe.credits} == {"saturn-globe-2k", "saturn-rings"}, pipe.asset_issues
+    assert {c["asset"] for c in pipe.credits} == {"saturn-globe-2k", "saturn-rings", "mimas-globe",
+                                                  "enceladus-globe", "stars-milky-way"}, pipe.asset_issues
     for c in pipe.credits:
         print(f"ASSET {c['asset']} sha256={c['sha256']} url={c['url']}")
     textured = next(iter(pipe._last_specs.values()))
@@ -174,6 +186,11 @@ def test_real_reference_textures_render(tmp_path):
         if blender.available():
             blender.render_frames(spec, out_dir=root / f"blender-{label}", quality=q, textures=tex, **kw)
         PreviewBackend().render_frames(spec, out_dir=root / f"preview-{label}", supersample=2, textures=tex, **kw)
+    # every other scene (moons, finale), textured, to review framing and the sky map
+    for sid, spec in list(pipe._last_specs.items())[1:]:
+        kw = dict(projection="perspective", eyes=(0,), width=480, height=270, frames=[0, 96])
+        if blender.available():
+            blender.render_frames(spec, out_dir=root / f"blender-{sid}", quality=q, textures=pipe.texture_paths, **kw)
     a = np.asarray(Image.open(root / "preview-textured" / "mono" / "00000.png"), float)
     b = np.asarray(Image.open(root / "preview-procedural" / "mono" / "00000.png"), float)
     assert np.abs(a - b).mean() > 1.0  # the reference maps visibly change the look
@@ -188,3 +205,50 @@ def test_shipped_mirrors_match_their_pins(tmp_path):
     for a in assets:
         assert a.sha256 and Path(a.mirror_path).is_file(), a.id
         AssetFetcher(tmp_path / "c", allow_network=False).get(a)  # raises on mismatch
+
+
+def test_downscale_on_download_is_pinned_to_the_result(tmp_path):
+    from immersive_studio.core.external_assets import prepare
+    big = _img(tmp_path / "big.png", 256, 128, lambda u: (int(255 * u), 0, 0, 255))
+    a = _asset("big", big, max_width=64)
+    out = prepare(a, big.read_bytes())
+    import io
+    assert Image.open(io.BytesIO(out)).size == (64, 32)
+    assert prepare(_asset("big", big), big.read_bytes()) == big.read_bytes()  # no max_width: untouched
+    path, digest = AssetFetcher(tmp_path / "cache").get(a)
+    assert Image.open(path).size == (64, 32)
+    assert AssetFetcher(tmp_path / "cache2").get(a.model_copy(update={"sha256": digest}))[1] == digest
+
+
+def test_sky_texture_is_bound_and_rendered(tmp_path, monkeypatch, maps):
+    _saturn_only(monkeypatch)
+    sky = _asset("stars-milky-way", maps[0])
+    monkeypatch.setattr(astro_plugin, "SKY", sky)
+    res = Pipeline(make_config(tmp_path / "a", deliveries=["flat_2d"])).run(load_brief(SATURN))
+    assert res.report.passed
+    assert "stars-milky-way" in {c["asset"] for c in res.manifest["credits"]}
+    spec = next(iter(res.specs.values()))
+    assert spec.sky.texture is not None and len(spec.sky.texture.sha256) == 64
+    assert "asset:stars-milky-way" in spec.provenance.source_ids
+
+
+def test_raycast_sky_texture_convention(maps):
+    from immersive_studio.core.uss import CameraSpec, SceneSpec, Sky
+    from immersive_studio.render.raycast import PreviewRaycaster
+    rc = PreviewRaycaster()
+    rc._textures = {"s": str(maps[0])}
+    spec = SceneSpec(id="t", duration_s=1.0, cameras=[CameraSpec(id="cam", position=(0, 0, 0), target=(0, 0, -1))],
+                     sky=Sky(texture=TextureMap(asset_id="s", mapping="equirect"), texture_strength=1.0))
+    # Blender environment convention: u = atan2(z, x)/2pi + 0.5 -> +Z at u=0.75 (blue), -Z at u=0.25 (red)
+    col = rc._sky(spec, np.array([[0.0, 0.0, 1.0], [0.0, 0.0, -1.0]]))
+    assert col[0, 2] > 0.9 and col[0, 0] < 0.1 and col[1, 0] > 0.9 and col[1, 2] < 0.1
+
+
+def test_blender_job_keeps_the_sky_texture(maps):
+    from immersive_studio.core.uss import CameraSpec, SceneSpec, Sky
+    from immersive_studio.render.base import BlenderBackend
+    spec = SceneSpec(id="t", duration_s=1.0, cameras=[CameraSpec(id="cam", position=(0, 0, 0), target=(0, 0, -1))],
+                     sky=Sky(texture=TextureMap(asset_id="s", mapping="equirect")))
+    job = BlenderBackend.job(spec, projection="perspective", eyes=(0,), width=8, height=8, frames=[0],
+                             out_dir=Path("/tmp"), quality={}, textures={"s": str(maps[0]), "unused": str(maps[1])})
+    assert set(job["textures"]) == {"s"}

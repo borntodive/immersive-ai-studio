@@ -42,6 +42,9 @@ class ExternalAsset(BaseModel):
     # verified copy shipped with the plugin (licence permitting); preferred over the network, so
     # renders are reproducible even if the upstream file changes or disappears
     mirror_path: str = ""
+    # downscale wider images to this width on download (0 = keep as served); the sha256 pin then
+    # refers to the downscaled file. Keeps huge mission mosaics usable as textures.
+    max_width: int = Field(default=0, ge=0)
     notes: str = ""
 
     @field_validator("url")
@@ -72,6 +75,27 @@ def _urllib_fetch(url: str) -> bytes:
     return data
 
 
+def prepare(asset: ExternalAsset, data: bytes) -> bytes:
+    """Apply the asset's declared post-processing (downscale) to downloaded bytes."""
+    if not asset.max_width:
+        return data
+    import io
+
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS = None  # trusted, size-bounded download of a declared asset
+    im = Image.open(io.BytesIO(data))
+    if im.width <= asset.max_width:
+        return data
+    h = max(1, round(im.height * asset.max_width / im.width))
+    im = im.resize((asset.max_width, h), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    if (im.format or Path(urllib.parse.urlparse(asset.url).path).suffix.lower()) in ("PNG", ".png"):
+        im.save(out, format="PNG", optimize=True)
+    else:
+        im.convert("RGB").save(out, format="JPEG", quality=92, subsampling=0)
+    return out.getvalue()
+
+
 class AssetFetcher:
     def __init__(self, cache_dir: Path, fetch: Fetch | None = None, allow_network: bool = True):
         self.cache = Path(cache_dir)
@@ -98,6 +122,7 @@ class AssetFetcher:
                 raise AssetUnavailable(f"{asset.id}: larger than {MAX_BYTES} bytes")
             if not data:
                 raise AssetUnavailable(f"{asset.id}: empty download")
+            data = prepare(asset, data)
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix(path.suffix + ".part")
             tmp.write_bytes(data)
@@ -116,6 +141,7 @@ def mirror(asset: ExternalAsset, fetch: Fetch | None = None) -> tuple[Path, str]
     data = (fetch or _urllib_fetch)(asset.url)
     if not data or len(data) > MAX_BYTES:
         raise AssetUnavailable(f"{asset.id}: bad download ({len(data)} bytes)")
+    data = prepare(asset, data)
     dst = Path(asset.mirror_path)
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_bytes(data)

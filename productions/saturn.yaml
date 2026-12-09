@@ -17,6 +17,11 @@ environments:
     continuity_id: saturn-system
     template: astronomy.planetary_system
     params: {body: saturn, include_rings: true, moons: [mimas, enceladus], sun_azimuth_deg: -70, sun_elevation_deg: 8}
+  - id: env-enceladus
+    continuity_id: saturn-system
+    template: astronomy.planetary_system
+    # same system and light; Enceladus placed on Saturn's sunlit side, orbit slowed so the background drifts gently
+    params: {body: saturn, include_rings: true, moons: [mimas, enceladus], moon_phase_deg: {enceladus: 130}, time_scale: 400, sun_azimuth_deg: -70, sun_elevation_deg: 8}
 scenes:
   - id: sc01-approach
     name: Approach
@@ -45,3 +50,27 @@ scenes:
     shots:
       - description: grazing the ring plane
         camera: {type: orbit, subject: env-saturn/saturn/rings, azimuth_ref: key_light, distance_factor: [2.5, 2.2], azimuth_deg: [-15, 30], elevation_deg: [9, 5], fov_deg: 45}
+  - id: sc03-enceladus
+    name: Enceladus
+    environment: env-enceladus
+    duration_s: 10
+    narration:
+      - text: "Encelado è una piccola luna ghiacciata, con un raggio di circa 252 chilometri."
+        claims: [saturn.enceladus_radius]
+      - text: "Dalle fratture della sua crosta escono getti di vapore e ghiaccio, alimentati da un oceano nascosto sotto la superficie."
+        claims: [saturn.enceladus_jets]
+    shots:
+      - description: Enceladus close up, Saturn behind it
+        camera: {type: orbit, subject: env-enceladus/saturn/enceladus, azimuth_ref: key_light, distance_factor: [4.5, 3.8], azimuth_deg: [24, 40], elevation_deg: [-12, -18], fov_deg: 45}
+  - id: sc04-finale
+    name: Finale
+    environment: env-saturn
+    duration_s: 9
+    narration:
+      - text: "Un giorno su Saturno dura poco più di 10 ore e mezza."
+        claims: [saturn.rotation]
+      - text: "E il suo asse è inclinato di circa 27 gradi."
+        claims: [saturn.obliquity]
+    shots:
+      - description: slow pull-out to the whole system
+        camera: {type: orbit, subject: env-saturn/saturn/rings, azimuth_ref: key_light, distance_factor: [2.8, 4.2], azimuth_deg: [35, 10], elevation_deg: [16, 26], fov_deg: 40}
