@@ -1,4 +1,4 @@
-"""Command line: ias run | estimate | worker | schema | plugins | runpod."""
+"""Command line: ias run | estimate | worker | schema | plugins | runpod | serve."""
 from __future__ import annotations
 
 import argparse
@@ -64,7 +64,16 @@ def main(argv: list[str] | None = None) -> int:
     rps.add_parser("list", help="endpoints and templates on the account (ids and names)")
     pr = rps.add_parser("price", help="serverless price for a GPU pool")
     pr.add_argument("--pool", default="ADA_24")
+    sv = sub.add_parser("serve", help="JSON-lines bridge on stdin/stdout for the macOS app (see docs/SERVE.md)")
+    sv.add_argument("--workdir", default="studio-data", help="default studio data directory for requests")
+    sv.add_argument("--write-schema", metavar="PATH", help="write the protocol JSON Schema to PATH and exit")
     a = ap.parse_args(argv)
+    if a.cmd == "serve":
+        from .serve import serve_main, write_schema  # lazy: the GPU worker never imports the bridge
+        if a.write_schema:
+            print(write_schema(a.write_schema))
+            return 0
+        return serve_main(a.workdir)  # protects stdout before anything else runs
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
     if a.cmd == "schema":
