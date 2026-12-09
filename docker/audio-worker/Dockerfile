@@ -59,7 +59,10 @@ RUN uv pip install --python /opt/tts/bin/python --no-deps /app \
     && /opt/tts/bin/python -c "from immersive_studio.workers.audio_handler import handler; \
 out = handler({'input': {'task': 'tts', 'contract': 2}}); assert 'contract mismatch' in out['error'], out; print('handler ok')" \
     && cd /opt/ace-step && .venv/bin/python -c "import sys; sys.path.insert(0, '/app/src/immersive_studio/workers'); \
-import acestep.handler, acestep.inference, acestep.llm_inference, ace_step_server, ace_step_cli; print('acestep ok')" \
+import acestep.handler, acestep.inference, acestep.llm_inference, ace_step_server, ace_step_cli; \
+p, c = ace_step_cli.generation_inputs('x', 10, 1, 8); p.use_cot_caption = p.use_cot_metas = p.use_cot_language = False; \
+assert callable(getattr(acestep.handler.AceStepHandler, '_ensure_models_present', None)), 'download hook renamed'; \
+print('acestep ok')" \
     && /opt/tts/bin/python /opt/ias/fetch_models.py /opt/ias/models.json --check
 
 # ---- full image: weights at pinned revisions, then the code ----
@@ -71,7 +74,13 @@ RUN /opt/tts/bin/python /opt/ias/fetch_models.py /opt/ias/models.json music
 
 COPY pyproject.toml README.md /app/
 COPY src /app/src
-RUN uv pip install --python /opt/tts/bin/python --no-deps /app && rm -rf /app /opt/uv-cache
+RUN uv pip install --python /opt/tts/bin/python --no-deps /app && rm -rf /app /opt/uv-cache \
+    && W=$(/opt/tts/bin/python -c "import immersive_studio.workers as w, os; print(os.path.dirname(w.__file__))") \
+    && /opt/ace-step/.venv/bin/python -c "import sys; sys.path.insert(0, '$W'); import ace_step_server as s; \
+from pathlib import Path; m = s.missing_components(Path('/opt/ace-step/checkpoints')); \
+assert not m, f'baked ACE-Step checkpoints incomplete: {m}'; print('ACE-Step checkpoints ok')" \
+    && for d in /opt/models/qwen3-tts-1.7b-voicedesign /opt/models/qwen3-tts-1.7b-base; do \
+         test -f "$d/model.safetensors" -a -f "$d/speech_tokenizer/model.safetensors" || { echo "missing weights in $d"; exit 1; }; done
 
 ENV HF_HUB_OFFLINE=1 \
     TRANSFORMERS_OFFLINE=1 \

@@ -168,6 +168,7 @@ def test_music_duration_rounds_up_and_bitrate_fits_longest_track():
     ({"contract": True}, "contract mismatch"),
     ({"task": "sing"}, "unknown task"),
     ({"task": None}, "unknown task"),
+    ({"task": "sing_v2", "contract": 2}, "contract mismatch"),  # newer client, older image
 ])
 def test_bad_task_or_contract_rejected_before_any_model(patch, msg):
     w, log, _ = _worker()
@@ -276,6 +277,9 @@ def test_model_manifest_pins_commercial_models():
     assert re.fullmatch(r"[0-9a-f]{40}", code["revision"]) and code["license"] == "MIT"
     dockerfile = (ROOT / "docker/audio-worker/Dockerfile").read_text()
     assert f"ACE_STEP_COMMIT={code['revision']}" in dockerfile  # the code baked is the code declared
+    for task in ("voice_design", "tts"):  # the build-time weight check looks where the worker loads
+        assert models[task]["path"] in dockerfile, task
+    assert models["music"]["path"] in dockerfile
     reqs = (ROOT / "docker/audio-worker/requirements-tts.txt").read_text()
     for name, pkg in MANIFEST["packages"].items():
         assert f"\n{name}=={pkg['version']} " in reqs, name

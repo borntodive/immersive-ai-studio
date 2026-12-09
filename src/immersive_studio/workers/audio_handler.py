@@ -119,11 +119,12 @@ def validate(inp: Any) -> dict:
     """Normalised job input, or JobError. Cheap: runs before any model is loaded."""
     if not isinstance(inp, dict):
         raise JobError("job input must be an object")
+    # contract first: a newer client on an older image must read "contract mismatch"
+    if inp.get("contract") != CONTRACT or isinstance(inp.get("contract"), bool):
+        raise JobError(f"contract mismatch: worker speaks contract {CONTRACT}, job has {inp.get('contract')!r}")
     task = inp.get("task")
     if task not in TASKS:
         raise JobError(f"unknown task {task!r}; supported: {list(TASKS)}")
-    if inp.get("contract") != CONTRACT or isinstance(inp.get("contract"), bool):
-        raise JobError(f"contract mismatch: worker speaks contract {CONTRACT}, job has {inp.get('contract')!r}")
     if task == "voice_design":
         return {"task": task, "description": _str(inp, "description"), "language": _language(inp),
                 "ref_text": _str(inp, "ref_text"), "seed": _seed(inp)}
