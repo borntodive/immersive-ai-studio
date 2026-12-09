@@ -110,6 +110,7 @@ class RunPodJobClient:
     ``price`` (EUR per billed second), ``http``, ``poll_s``, ``timeout_s`` and ``sleep``.
     """
 
+    RUN_POLICY: dict | None = None  # optional ``policy`` of every /run body (e.g. executionTimeout in ms)
     endpoint: str
     api_key: str
     price: float
@@ -129,7 +130,10 @@ class RunPodJobClient:
         return {"authorization": f"Bearer {self.api_key}", "content-type": "application/json"}
 
     def _submit(self, payload: dict) -> str:
-        body = json.dumps({"input": payload}).encode()
+        req: dict[str, Any] = {"input": payload}
+        if self.RUN_POLICY:
+            req["policy"] = dict(self.RUN_POLICY)
+        body = json.dumps(req).encode()
         if len(body) > MAX_RUN_BODY:
             raise RunPodError("job payload exceeds RunPod /run 10 MB limit; reduce the job size or split it")
         r = self.http("POST", f"{API}/{self.endpoint}/run", self._headers(), body)

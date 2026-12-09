@@ -262,16 +262,18 @@ class Server:
         pipe = self._pipeline(cfg)
         components = compat.paid_components(pipe, prod)  # voice / music / render: env only, no network
         paid = bool(components)
+        # the run id the child will use, taken BEFORE estimating (estimate times the production in place);
+        # allow_paid is part of the fingerprint
+        run_id = pipe.run_id(prod, allow_paid=True) if paid else compat.run_id(pipe, prod)
         est = None
         if paid:
             est, external, limit = self._approve_paid(p, pipe, prod, cfg, components)
-            pipe.cfg.allow_paid = True  # part of the run fingerprint
+            pipe.cfg.allow_paid = True
             # the approval covers this attempt's new spend; the engine caps the run id cumulatively,
             # so what earlier attempts of the same run already settled is added to the cap
-            prior = pipe.costs.spent_run(compat.run_id(pipe, prod), committed_only=True)
+            prior = pipe.costs.spent_run(run_id, committed_only=True)
             cfg.update(allow_paid=True, external_spent_month_eur=external,
                        approved_total_eur=round(prior + limit, 6))
-        run_id = compat.run_id(pipe, prod)
         if path is None:  # inline brief: the child needs a file
             path = str(workdir / "serve" / "briefs" / f"{hashlib.sha256(text.encode()).hexdigest()[:16]}.yaml")
             Path(path).parent.mkdir(parents=True, exist_ok=True)

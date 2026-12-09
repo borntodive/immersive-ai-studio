@@ -198,8 +198,10 @@ class Pipeline:
         """
         self.events = []
         _, run_id = self._fingerprint(prod)
-        # ids of the real run this estimate is for (before _prepare times the production in place)
+        # ids of the real run this estimate is for; _prepare times a production in place, so the
+        # caller's object is left untouched (its run id must stay the one the real run will use)
         real_ids = {flag: self.run_id(prod, flag) for flag in (False, True)}
+        prod = prod.model_copy(deep=True)
         run_id += "-estimate"
         run_dir = self.cfg.workdir / "runs" / run_id
         run_dir.mkdir(parents=True, exist_ok=True)

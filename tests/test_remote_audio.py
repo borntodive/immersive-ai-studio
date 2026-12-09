@@ -20,6 +20,7 @@ from immersive_studio.core.brief import load_brief, production_from_dict
 from immersive_studio.core.costs import BudgetExceeded, CostGuard, CostPolicy
 from immersive_studio.core.pipeline import Pipeline, PipelineBlocked
 from immersive_studio.core.store import Store
+from immersive_studio.providers.base import Capability, ProviderRequest
 from immersive_studio.providers.runpod_audio import AudioCostModel, RunPodAceStepMusic, RunPodQwen3TTS
 from immersive_studio.render.base import BlenderBackend, PreviewBackend
 from immersive_studio.render.runpod import RunPodBackend, RunPodError
@@ -36,8 +37,7 @@ class Crash(BaseException):
     """The local process dying (not an Exception: nothing may swallow it)."""
 
 
-def _encode(seconds: float, channels: int, codec: list[str]) -> bytes:
-    rate = 24000
+def _encode(seconds: float, channels: int, rate: int, codec: list[str]) -> bytes:
     t = np.arange(int(seconds * rate)) / rate
     sig = (0.3 * np.sin(2 * np.pi * 220 * t) * 32767).astype("<i2")
     pcm = np.repeat(sig[:, None], channels, axis=1).tobytes()
@@ -47,7 +47,24 @@ def _encode(seconds: float, channels: int, codec: list[str]) -> bytes:
 
 
 def _flac(seconds: float) -> dict:
-    return {"format": "flac", "b64": base64.b64encode(_encode(seconds, 1, ["-f", "flac"])).decode()}
+    """A voice as the worker sends it: mono 16-bit FLAC at 24 kHz, plus sample_rate / duration_s."""
+    data = _encode(seconds, 1, 24000, ["-c:a", "flac", "-sample_fmt", "s16", "-f", "flac"])
+    return {"format": "flac", "b64": base64.b64encode(data).decode(), "sample_rate": 24000,
+            "duration_s": round(seconds, 3)}
+
+
+def _has_libopus() -> bool:
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True)
+    return "libopus" in r.stdout
+
+
+# music as the worker sends it: 48 kHz stereo Opus in Ogg (FLAC in Ogg where ffmpeg lacks libopus)
+OGG_CODEC = ["-c:a", "libopus", "-b:a", "96k", "-f", "ogg"] if _has_libopus() else ["-c:a", "flac", "-f", "ogg"]
+
+
+def _info(task: str, exec_ms: int) -> dict:
+    return {"contract": 1, "task": task, "model": f"Fake/{task}", "revision": "abc123", "license": "Apache-2.0",
+            "compute_seconds": exec_ms / 1000, "load_seconds": 0.0, "cold_load": False, "worker_version": "test"}
 
 
 class FakeAudio:
@@ -59,14 +76,18 @@ class FakeAudio:
         self.exec_ms = exec_ms
         self.fail_tasks: set[str] = set()  # next job of these tasks fails remotely (billed)
         self.crash_task: str | None = None  # first poll of the next job of this task kills the client
+        self.info_override: dict = {}  # e.g. {"contract": 2}: a worker image from another contract
 
     def __call__(self, method, url, headers, body):
         assert headers["authorization"] == "Bearer test-key"
         assert "/v2/aud/" in url, url
         self.calls.append((method, url))
         if url.endswith("/run"):
-            inp = json.loads(body)["input"]
+            req = json.loads(body)
+            assert req["policy"] == {"executionTimeout": 20 * 60 * 1000}
+            inp = req["input"]
             assert inp["contract"] == 1
+            assert isinstance(inp["seed"], int) and 0 <= inp["seed"] <= 2**32 - 1
             jid = f"a{len(self.jobs)}"
             self.jobs[jid] = {"inp": inp, "polls": 0, "fail": inp["task"] in self.fail_tasks}
             self.fail_tasks.discard(inp["task"])
@@ -80,11 +101,11 @@ class FakeAudio:
             raise Crash()
         if job["polls"] < 2:
             return {"id": jid, "status": "IN_PROGRESS"}
-        if job["fail"]:
+        if job["fail"]:  # the handler's {"error"} becomes the job's top-level error, no output
             job["billed_ms"] = 2000
             return {"id": jid, "status": "FAILED", "error": "cuda oom", "executionTime": 1500, "delayTime": 500}
         job["billed_ms"] = self.exec_ms + 500
-        info = {"model": "fake", "revision": "0", "seconds": self.exec_ms / 1000, "contract": 1}
+        info = {**_info(task, self.exec_ms), **self.info_override}
         inp = job["inp"]
         if task == "voice_design":
             out = {"audio": _flac(3.0), "info": info}
@@ -93,8 +114,10 @@ class FakeAudio:
             out = {"clips": {ln["id"]: _flac(S_PER_WORD * len(ln["text"].split())) for ln in inp["lines"]},
                    "info": info}
         else:
-            ogg = _encode(float(inp["duration_s"]), 2, ["-c:a", "libopus", "-f", "ogg"])
-            out = {"audio": {"format": "ogg", "b64": base64.b64encode(ogg).decode()}, "info": info}
+            assert isinstance(inp["duration_s"], int) and 10 <= inp["duration_s"] <= 600
+            ogg = _encode(float(inp["duration_s"]), 2, 48000, OGG_CODEC)  # no tail, no fade: the client trims
+            out = {"audio": {"format": "ogg", "b64": base64.b64encode(ogg).decode(), "sample_rate": 48000,
+                             "duration_s": float(inp["duration_s"])}, "info": info}
         return {"id": jid, "status": "COMPLETED", "executionTime": self.exec_ms, "delayTime": 500, "output": out}
 
     def runs(self, task: str | None = None) -> list[dict]:
@@ -224,6 +247,62 @@ def test_failed_job_with_billed_time_is_recorded_and_not_retried(tmp_path):
     assert _audio_committed(pipe, run_id) == pytest.approx(srv.billed_eur())
 
 
+# --------------------------------------------------------------------------- worker contract
+def _line(text: str, out_dir: Path, clip_id: str = "n1", language="it", seed=7) -> ProviderRequest:
+    return ProviderRequest(Capability.TTS, prompt=text, seed=seed, identity="narrator", out_dir=out_dir,
+                           params={"clip_id": clip_id, "language": language})
+
+
+@pytest.mark.parametrize("language,seed", [("xx", 7), ("it", 2**32), ("it", -1), ("it", 1.5)])
+def test_invalid_language_or_seed_is_rejected_before_any_paid_job(tmp_path, language, seed):
+    srv = FakeAudio()
+    tts, music = _providers(srv, tmp_path)
+    with pytest.raises(RunPodError, match="language|seed"):
+        tts.run(_line("Ciao a tutti.", tmp_path / "out", language=language, seed=seed))
+    if language == "it":
+        req = ProviderRequest(Capability.MUSIC, seed=seed, out_dir=tmp_path / "out",
+                              params={"mood": "calm", "duration_s": 12.0})
+        with pytest.raises(RunPodError, match="seed"):
+            music.run(req)
+    assert srv.calls == []  # nothing submitted, nothing billed
+
+
+def test_tts_jobs_are_split_by_estimated_speech(tmp_path):
+    srv = FakeAudio()
+    tts, _ = _providers(srv, tmp_path)
+    # 40 distinct lines of 100 characters: ~10 s of speech each, ~400 s in all
+    reqs = [_line(f"{i:03d} " + "parola " * 13 + "fine.", tmp_path / "out", clip_id=f"n{i}") for i in range(40)]
+    assert all(len(r.prompt) == 100 for r in reqs)
+    tts.prefetch(reqs)
+    jobs = srv.runs("tts")
+    assert [len(j["lines"]) for j in jobs] == [15, 15, 10]  # <= 150 s of speech per job
+    for j in jobs:
+        speech = sum(AudioCostModel.speech_s(ln["text"]) for ln in j["lines"])
+        assert speech <= 150 and speech * 30_000 <= 8_000_000
+    assert tts.estimate_batch(reqs)["lines_missing"] == 0  # every line cached
+
+
+def test_worker_info_is_kept_and_its_contract_checked(tmp_path):
+    srv = FakeAudio()
+    tts, music = _providers(srv, tmp_path)
+    res = tts.run(_line("Ciao a tutti.", tmp_path / "out"))
+    assert _rate(res.outputs[0]) == (48000, 2)  # 24 kHz FLAC -> 48 kHz 16-bit WAV
+    assert res.data["worker"] == {"model": "Fake/tts", "revision": "abc123", "license": "Apache-2.0",
+                                  "worker_version": "test"}
+    req = ProviderRequest(Capability.MUSIC, seed=7, out_dir=tmp_path / "out", params={"mood": "calm", "duration_s": 12.4})
+    m = music.run(req)
+    assert srv.runs("music")[0]["duration_s"] == 16  # ceil(film) + tail, trimmed back by the client
+    with wave.open(str(m.outputs[0]), "rb") as w:
+        assert (w.getframerate(), w.getnchannels()) == (48000, 2)
+        assert w.getnframes() / 48000 == pytest.approx(12.4, abs=0.05)
+    assert m.data["worker"]["model"] == "Fake/music" and m.data["worker"]["license"] == "Apache-2.0"
+    # an image speaking another contract: refused, but its billed time is still reported
+    srv.info_override = {"contract": 2}
+    with pytest.raises(RunPodError, match="contract") as exc:
+        tts.run(_line("Un'altra riga.", tmp_path / "out", clip_id="n2"))
+    assert {b["id"] for b in exc.value.partial_result["billed"]} >= {f"aud/{jid}" for jid in srv.jobs}
+
+
 def test_estimate_with_paid_audio_never_calls_the_endpoint(tmp_path):
     srv = FakeAudio()
     pipe = _pipeline(tmp_path, srv, allow_paid=False)
@@ -330,11 +409,21 @@ def test_bridge_passes_the_approved_amount_as_run_cap(tmp_path, monkeypatch):
     run = {"brief": str(FOREST), "scale": 0.1, "fps": 2, "aa": 1, "deliveries": ["flat_2d"]}
     est = server.estimate(run)
     assert est["breakdown"]["voice"]["paid"] and est["breakdown"]["render"]["paid"] is False
+    # an earlier attempt of the same (paid) run already settled 0.25 EUR
+    from immersive_studio.core.pipeline import Pipeline as P
+    from immersive_studio.serve.child import config_from_spec
+    probe = P(config_from_spec({**server._config(run, tmp_path / "studio"), "allow_paid": True}))
+    real_id = probe.run_id(load_brief(FOREST))
+    rid = probe.costs.authorize(run_id=real_id, production_id="enchanted-forest", production_budget=2.0,
+                                provider="runpod.qwen3_tts", capability="tts", estimate_eur=0.3, paid=True)
+    probe.costs.commit(rid, 0.25)
     res = server.run_start({**run, "approval": {"approved_total_eur": est["total_eur"]}})
     assert res["paid"] is True
     cfg = started["config"]
     assert cfg["allow_paid"] is True and started["paid"] is True
-    assert cfg["approved_total_eur"] == pytest.approx(est["total_eur"] * 1.01 + 0.01)
+    # the handle id is the id the run child will really use (estimating must not change it)
+    assert started["run_id"] == res["run_id"] == real_id == P(config_from_spec(cfg)).run_id(load_brief(FOREST))
+    assert cfg["approved_total_eur"] == pytest.approx(0.25 + est["total_eur"] * 1.01 + 0.01)
     server.pool.shutdown(wait=True)
 
 
