@@ -1,0 +1,129 @@
+name: audio-worker
+# RunPod audio worker image (Qwen3-TTS + ACE-Step 1.5, endpoint ias-audio-worker, PRD T3).
+# * pull_request on the audio image's paths: free check, BUILD ONLY. Builds the dependency stage and
+#   the "smoke" stage (imports + handler contract check + every pinned model revision exists on the
+#   Hub, metadata only). No weights, no push, no secrets, no deploy.
+# * workflow_dispatch (manual): full image with weights baked, push to GHCR, then create/update the
+#   template + serverless endpoint (free: min 0 workers, bills only while a job runs).
+on:
+  pull_request:
+    paths:
+      # keep in sync with .github/audio-worker-code-paths.txt (tests/test_audio_worker_paths.py)
+      - "docker/audio-worker/**"
+      - "pyproject.toml"
+      - "src/immersive_studio/__init__.py"
+      - "src/immersive_studio/workers/__init__.py"
+      - "src/immersive_studio/workers/audio_handler.py"
+      - "src/immersive_studio/workers/audio_engines.py"
+      - "src/immersive_studio/workers/ace_step_server.py"
+      - "src/immersive_studio/workers/ace_step_cli.py"
+      - ".github/audio-worker-code-paths.txt"
+      - ".github/workflows/audio-worker.yml"
+  workflow_dispatch:
+    inputs:
+      pool:
+        description: "RunPod GPU pool (ADA_24 = RTX 4090 class, 24 GB)"
+        default: "ADA_24"
+      max_workers:
+        description: "max concurrent GPU workers (policy cap 2)"
+        default: "1"
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  build-check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free runner disk (dependency stage ~12 GB, two envs sharing the CUDA wheels)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force
+          df -h /
+      - uses: docker/setup-buildx-action@v3
+      - name: Build dependency + smoke stages (no weights, nothing pushed)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/audio-worker/Dockerfile
+          target: smoke
+          push: false
+          outputs: type=cacheonly
+      - run: df -h /
+
+  build-deploy:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      packages: write
+    concurrency: audio-worker
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/ias-audio-worker
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check secrets
+        env:
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
+        run: test -n "$RUNPOD_API_KEY" || { echo "::error::repo secret RUNPOD_API_KEY is missing"; exit 1; }
+      - name: Free runner disk and move Docker to /mnt (image ~27 GB with weights)
+        # / has ~14 GB free by default; the hosted runner's /mnt disk is larger. The BuildKit state of
+        # the docker-container builder lives under Docker's data root, so it moves too.
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force
+          sudo systemctl stop docker
+          sudo mkdir -p /mnt/docker
+          echo '{"data-root": "/mnt/docker"}' | sudo tee /etc/docker/daemon.json
+          sudo systemctl start docker
+          df -h / /mnt
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Image name (lowercase)
+        run: echo "IMAGE=${IMAGE,,}" >> "$GITHUB_ENV"
+      - name: Build and push (weights baked at the revisions in models.json)
+        # no type=gha cache: the weight layers alone exceed the 10 GB Actions cache
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/audio-worker/Dockerfile
+          target: final
+          push: true
+          build-args: GIT_SHA=${{ github.sha }}
+          tags: ${{ env.IMAGE }}:${{ github.sha }},${{ env.IMAGE }}:latest
+      - run: df -h / /mnt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - name: Deploy template + serverless endpoint ias-audio-worker (free until jobs run)
+        env:
+          POOL: ${{ inputs.pool }}
+          MAXW: ${{ inputs.max_workers }}
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
+          # read:packages token so RunPod can pull the private image (omit if the package is public)
+          IAS_REGISTRY_PASSWORD: ${{ secrets.GHCR_PULL_TOKEN }}
+        # 40 GB container disk (image ~27 GB); 20 min job timeout caps a runaway job; 5 s idle (billed);
+        # hosts with CUDA >= 12.8 only (torch cu128 wheels).
+        run: |
+          ias runpod list
+          ias runpod deploy --image "$IMAGE:${{ github.sha }}" --name ias-audio-worker --pool "$POOL" \
+            --max-workers "$MAXW" --registry-user "${{ github.repository_owner }}" \
+            --disk-gb 40 --timeout-s 1200 --idle-timeout 5 --min-cuda 12.8 | tee deploy.json
+          EP=$(python -c "import json;print(json.load(open('deploy.json'))['endpoint_id'])")
+          echo "Endpoint: $EP (set IAS_RUNPOD_AUDIO_ENDPOINT=$EP)"
+          # /health is free (no job is run)
+          sleep 20
+          ias runpod health --name ias-audio-worker
+          {
+            echo "### RunPod audio endpoint"; echo '```json'; cat deploy.json; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

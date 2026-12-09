@@ -51,6 +51,11 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--pool", default="ADA_24")
     d.add_argument("--name", default="ias-gpu-worker")
     d.add_argument("--max-workers", type=int, default=1)
+    # defaults = render worker; the audio worker (--name ias-audio-worker) passes its own
+    d.add_argument("--disk-gb", type=int, default=20, help="container disk of the template (GB)")
+    d.add_argument("--idle-timeout", type=int, default=5, help="seconds a worker stays warm after a job (billed)")
+    d.add_argument("--timeout-s", type=int, default=3600, help="execution timeout of one job (s)")
+    d.add_argument("--min-cuda", default=None, help="lowest host CUDA version for workers, e.g. 12.8")
     d.add_argument("--registry-user", default=None)
     d.add_argument("--registry-password-env", default="IAS_REGISTRY_PASSWORD",
                    help="env var holding the registry password (never pass secrets as arguments)")
@@ -156,7 +161,9 @@ def _runpod(a) -> int:
     else:
         pw = os.environ.get(a.registry_password_env) or None
         print(json.dumps(admin.deploy(image=a.image, registry_user=a.registry_user, registry_password=pw,
-                                      pool=a.pool, name=a.name, max_workers=a.max_workers), indent=2))
+                                      pool=a.pool, name=a.name, max_workers=a.max_workers,
+                                      disk_gb=a.disk_gb, idle_timeout_s=a.idle_timeout,
+                                      timeout_ms=a.timeout_s * 1000, min_cuda=a.min_cuda), indent=2))
     return 0
 
 
