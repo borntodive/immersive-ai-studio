@@ -553,6 +553,11 @@ class Pipeline:
         n_frames = sum(math.ceil(s.duration_s * fps) for s in specs.values())
         est = backend.estimate_eur(width=prof.eye_width, height=prof.eye_height, frames=n_frames,
                                    eyes=len(prof.eyes), quality=q)
+        # a reservation still open for this run/backend belongs to a process that died mid-render:
+        # its real spend is recovered below from the remote job ids, so the stale estimate goes
+        for r in self.costs.records(run_id):
+            if r["status"] == "reserved" and r["provider"] == f"render.{bid}":
+                self.costs.release(r["id"])
         # spend is authorised BEFORE any job is queued; paid backends need allow_paid + budget
         rid = self.costs.authorize(run_id=run_id, production_id=prod.id, production_budget=prod.budget_eur,
                                    provider=f"render.{bid}", capability="render", estimate_eur=est,
@@ -573,7 +578,10 @@ class Pipeline:
                 "width": prof.eye_width, "height": prof.eye_height, "frames": frames, "fps": fps,
                 "out_dir": str(out_dir), "backend": bid, "quality": q,
                 "textures": {a: self.texture_paths[a] for a in sorted(_texture_ids(spec))},
-                "supersample": self.cfg.supersample if bid == "preview_raycast" else 1})
+                "supersample": self.cfg.supersample if bid == "preview_raycast" else 1},
+                # this run is a new explicit approval: a failed job is picked up again (and resumes
+                # from what was already paid); an inline job left 'running' died with its process
+                requeue_failed=True, reclaim_from="inline" if self.cfg.worker_mode == "inline" else None)
             job_ids.append(jid)
             scene_dirs.append(out_dir)
         already_done = {j["id"] for j in self.store.jobs_by_ids(job_ids) if j["status"] == "done"}
@@ -581,18 +589,18 @@ class Pipeline:
             Worker(self.store, name="inline", render_backends=self.render_backends).drain()
         status = {j["id"]: j for j in self.store.jobs_by_ids(job_ids)}
         pending = [j for j in job_ids if status.get(j, {}).get("status") != "done"]
-        # only jobs completed now cost money now (resumed jobs were paid in an earlier run)
-        actual = round(sum(float(status[j]["result"].get("cost_eur", 0.0)) for j in job_ids
-                           if status.get(j, {}).get("status") == "done" and j not in already_done), 4)
+        # Spend is settled per remote job id ("billed"), from done AND failed jobs: a remote job is
+        # committed exactly once whichever run first sees it, so partial work of a failed job and
+        # work billed by a crashed process are recorded, and resumed work is never counted twice.
+        billed = [{**b, "job_id": j} for j in job_ids for b in status.get(j, {}).get("result", {}).get("billed", [])]
+        # backends without remote job ids: only jobs completed now cost money now
+        legacy = sum(float(status[j]["result"].get("cost_eur", 0.0)) for j in job_ids
+                     if status.get(j, {}).get("status") == "done" and j not in already_done
+                     and "billed" not in status[j]["result"])
+        self.store.commit_billed(rid, run_id, billed, extra_eur=legacy, release_if_zero=bool(pending))
         if pending:
-            # whatever was really spent on completed chunks is still recorded
-            if actual:
-                self.costs.commit(rid, actual)
-            else:
-                self.costs.release(rid)
             errs = "; ".join(status[j]["error"] for j in pending if j in status and status[j]["error"])
             raise PipelineBlocked(f"{len(pending)} render job(s) not completed for {fmt.value}: {errs}")
-        self.costs.commit(rid, actual)
         digests = {sid: status[j]["result"].get("digests", {}) for sid, j in zip(specs, job_ids)}
         return scene_dirs, digests
 
