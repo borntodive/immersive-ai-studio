@@ -161,8 +161,8 @@ worker (~40 min, gratis) prima di un job a pagamento.
 | # | Task | Stato | Rebuild worker |
 |---|---|---|---|
 | T0 | PRD unico in radice + ADR-0008 | completato | no |
-| T1 | Sicurezza dei job pagati: ID job RunPod persistito per blocco, ri-aggancio, blocchi già su disco saltati, nessun ritentativo automatico a pagamento, costo parziale registrato, output versionati | completato (PR #26, da unire) | sì |
-| T2 | Ponte `ias serve` + schema e test del contratto | completato (PR #25, da unire) | no |
+| T1 | Sicurezza dei job pagati: ID job RunPod persistito per blocco, ri-aggancio, blocchi già su disco saltati, nessun ritentativo automatico a pagamento, costo parziale registrato, output versionati | completato (PR #26) | sì |
+| T2 | Ponte `ias serve` + schema e test del contratto | completato (PR #25) | no |
 | T3 | Voce (Qwen3-TTS) e musica (ACE-Step) su RunPod: handler nel worker, provider remoti con stima/approvazione, cache | da fare | sì |
 | T4 | App SwiftUI: Progetti ed Editor brief con validazione via ponte | da fare | no |
 | T5 | Render dall'app: preview, draft locale Metal con progresso per frame e annullamento (callback di fase e di frame nella pipeline, annullamento del job RunPod remoto), `archive_exports` collegato a CLI e ponte, player, report QA | da fare | sì |
