@@ -249,5 +249,10 @@ Limiti noti da chiudere nei task successivi:
   esterno (servizio in più, serve l'ok di Andrea).
 * `tests/test_worker_paths.py` fallisce se il percorso del repo contiene spazi (difetto del test).
 
+Costi del deploy audio (verificati sulla documentazione il 2026-12-09): archiviazione e traffico delle
+immagini su GHCR sono oggi gratuiti (GitHub avvisa un mese prima di cambiare). RunPod elenca il disco
+del container a circa 0,10 USD/GB/mese ma non dice se lo fattura con zero worker attivi: caso peggiore
+per 40 GB ≈ 4 USD/mese. Da controllare sulla fattura dopo il primo deploy.
+
 Domande aperte: posizione del file di riferimento `voce-italiana/saturno-voce-qwen.mp3` (non è in
 `main`); costo reale di voce e musica su RunPod (da misurare al primo provino, T3).
