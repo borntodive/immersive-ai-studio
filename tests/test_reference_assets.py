@@ -171,7 +171,8 @@ def test_real_reference_textures_render(tmp_path):
     pipe = Pipeline(make_config(tmp_path / "wd", fetch_external_assets=True, deliveries=["flat_2d"]))
     est = pipe.estimate(load_brief(SATURN))
     assert est["frames"] > 0
-    assert {c["asset"] for c in pipe.credits} == {"saturn-globe-2k", "saturn-rings"}, pipe.asset_issues
+    assert {c["asset"] for c in pipe.credits} == {"saturn-globe-2k", "saturn-rings", "mimas-globe",
+                                                  "enceladus-globe", "stars-milky-way"}, pipe.asset_issues
     for c in pipe.credits:
         print(f"ASSET {c['asset']} sha256={c['sha256']} url={c['url']}")
     textured = next(iter(pipe._last_specs.values()))
@@ -185,6 +186,11 @@ def test_real_reference_textures_render(tmp_path):
         if blender.available():
             blender.render_frames(spec, out_dir=root / f"blender-{label}", quality=q, textures=tex, **kw)
         PreviewBackend().render_frames(spec, out_dir=root / f"preview-{label}", supersample=2, textures=tex, **kw)
+    # every other scene (moons, finale), textured, to review framing and the sky map
+    for sid, spec in list(pipe._last_specs.items())[1:]:
+        kw = dict(projection="perspective", eyes=(0,), width=480, height=270, frames=[0, 96])
+        if blender.available():
+            blender.render_frames(spec, out_dir=root / f"blender-{sid}", quality=q, textures=pipe.texture_paths, **kw)
     a = np.asarray(Image.open(root / "preview-textured" / "mono" / "00000.png"), float)
     b = np.asarray(Image.open(root / "preview-procedural" / "mono" / "00000.png"), float)
     assert np.abs(a - b).mean() > 1.0  # the reference maps visibly change the look
@@ -227,11 +233,11 @@ def test_sky_texture_is_bound_and_rendered(tmp_path, monkeypatch, maps):
 
 
 def test_raycast_sky_texture_convention(maps):
-    from immersive_studio.core.uss import SceneSpec, Sky
+    from immersive_studio.core.uss import CameraSpec, SceneSpec, Sky
     from immersive_studio.render.raycast import PreviewRaycaster
     rc = PreviewRaycaster()
     rc._textures = {"s": str(maps[0])}
-    spec = SceneSpec(id="t", duration_s=1.0,
+    spec = SceneSpec(id="t", duration_s=1.0, cameras=[CameraSpec(id="cam", position=(0, 0, 0), target=(0, 0, -1))],
                      sky=Sky(texture=TextureMap(asset_id="s", mapping="equirect"), texture_strength=1.0))
     # Blender environment convention: u = atan2(z, x)/2pi + 0.5 -> +Z at u=0.75 (blue), -Z at u=0.25 (red)
     col = rc._sky(spec, np.array([[0.0, 0.0, 1.0], [0.0, 0.0, -1.0]]))

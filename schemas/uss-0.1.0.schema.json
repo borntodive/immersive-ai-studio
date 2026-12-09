@@ -839,6 +839,23 @@
           "default": 0.08,
           "title": "Ambient",
           "type": "number"
+        },
+        "texture": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextureMap"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "texture_strength": {
+          "default": 1.0,
+          "minimum": 0.0,
+          "title": "Texture Strength",
+          "type": "number"
         }
       },
       "title": "Sky",

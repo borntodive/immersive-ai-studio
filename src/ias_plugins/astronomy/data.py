@@ -86,6 +86,10 @@ _PINNED = {  # mirrored by the mirror-assets workflow, run 48036473373 (2026-12-
     "2k_saturn.jpg": "54a900ca9bf7ab62e70f862852759abdf342e6d6436a95a2fe9ebdb6bcd3bbac",  # 2048x1024
     "8k_saturn.jpg": "0d39a4a490c87c3edabe00a3881a29bb3418364178c79c534fe0986e97e09853",  # 4096x2048 as served
     "2k_saturn_ring_alpha.png": "4b0644b2f3ef259fd0bfaedd9dc52f9e7d9738f65f50363e8c4dd19f650d7334",  # 2048x125 RGBA
+    # mirror-assets runs 48242762332, 48242915168 (2026-12-09); NASA maps downscaled to 4096 px wide on mirror
+    "mimas_pia14926.jpg": "ba5ab17bb090ade93bdf05d33c5b56b2ad087a0c1ece5f5e99cc045e803a693c",  # 4096x2048
+    "enceladus_pia14937_unannotated.jpg": "854485e124c52555c211cc1bd7d8579c148b0ee69880ffac74732a41e516a8a7",  # 4096x2048
+    "8k_stars_milky_way.jpg": "1fd005ddd6d53364cc5106e0121b83fd3bca236b1503f6b51f5501d9d51eafaf",  # 8192x4096
 }
 
 TEXTURES = {
@@ -111,7 +115,8 @@ TEXTURES = {
         notes="Cassini ISS global map of Mimas (PIA14926), equidistant projection", max_width=4096,
         sha256=_PINNED.get("mimas_pia14926.jpg", ""), mirror_path=str(_ASSETS / "mimas_pia14926.jpg"))}},
     "enceladus": {"globe": {"2k": ExternalAsset(
-        id="enceladus-globe", url="https://assets.science.nasa.gov/content/dam/science/psd/solar/2023/09/i/IMG004782-2.jpg", license=_JPL_POLICY, credit=_CASSINI_CREDIT,
+        id="enceladus-globe", url="https://assets.science.nasa.gov/content/dam/science/psd/solar/2023/09/i/IMG004782-2.jpg",
+        license=_JPL_POLICY, credit=_CASSINI_CREDIT,
         source_url="https://science.nasa.gov/resource/map-of-enceladus-december-2011-unannotated",
         notes="Cassini ISS global map of Enceladus (PIA14937), equidistant projection", max_width=4096,
         sha256=_PINNED.get("enceladus_pia14937_unannotated.jpg", ""), mirror_path=str(_ASSETS / "enceladus_pia14937_unannotated.jpg"))}},
