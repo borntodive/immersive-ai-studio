@@ -1,0 +1,195 @@
+# PRD – Immersive AI Studio
+
+Versione 0.3 (aggiunta app macOS, sezioni 9–13). Data: 2026-12-09.
+
+> Questo file è l'**unica fonte di verità** del progetto. Se un altro documento, piano o messaggio lo
+> contraddice, vale il PRD, oppure il PRD va aggiornato prima di procedere. Lo modifica solo il
+> coordinatore; lo stato dei task (sezione 12) si aggiorna dopo ogni task completato.
+
+## 1. Visione
+
+Una piattaforma universale, modulare ed estensibile per la produzione audiovisiva immersiva
+mediante intelligenza artificiale. Non è un planetario digitale né uno strumento solo per
+documentari scientifici: l'astronomia è il **primo dominio** e il **primo benchmark**.
+
+Generi supportati progressivamente: documentari, film, cortometraggi, animazione, contenuti
+educativi, ricostruzioni storiche, turismo virtuale, simulazioni, esperienze narrative, mondi
+virtuali interattivi.
+
+## 2. Principi
+
+1. **Core agnostico al dominio.** Nessuna logica di astronomia (o altro dominio) nel Core.
+2. **Plugin di dominio** forniscono fonti, regole, asset, generatori, template, validatori,
+   regole narrative e preset. P0: solo `generic` e `astronomy`.
+3. **Provider intercambiabili** per ogni capability AI, dietro contratti stabili.
+4. **Scene separate dai motori**: Universal Scene Specification (USS) come rappresentazione
+   intermedia, renderer come adattatori.
+5. **Delivery indipendenti**: 2D, stereo, VR180, VR360, fulldome, spatial video, interattivo.
+   Meta Quest è il primo dispositivo, non un vincolo.
+6. **Continuità audiovisiva by design**, non clip AI indipendenti concatenate.
+7. **Hybrid** (generativo + procedurale + asset-based) è la modalità strategica.
+
+## 3. Modalità di produzione
+
+| Modalità | Descrizione | P0 |
+|---|---|---|
+| Generative | prevalentemente modelli AI generativi | contratti provider, nessun provider a pagamento |
+| Procedural | geometrie, simulazioni, animazioni procedurali | ✅ (entrambi i casi di collaudo) |
+| Asset-based | asset 3D, librerie, risorse esistenti | `AssetRef` glTF/USD nella USS, licenze tracciate |
+| Hybrid | combinazione | ✅ valore di default di `Production.mode` |
+
+## 4. Vincoli (invariati dal prompt precedente)
+
+Cloud-first ma local-capable · provider intercambiabili · budget massimo **100 EUR/mese** ·
+GPU on-demand · nessun acquisto non autorizzato · repository indipendente
+(`immersive-ai-studio`) · modular monolith con worker separati · pipeline persistente ·
+controllo costi · tracciabilità delle fonti · sicurezza · test automatici · riproducibilità.
+
+## 5. Casi di collaudo
+
+1. **Saturn – The Lord of the Rings** (documentario scientifico, plugin Astronomy). Primo proof of
+   concept; non determina l'architettura del Core.
+2. **Enchanted Forest** (cortometraggio fantastico, solo plugin Generic): ambiente, personaggio
+   animato (Lumo), lucciole, narrazione e una battuta di dialogo spazializzata. Dimostra che
+   contenuti non scientifici passano senza modifiche al Core.
+
+P0 usa scene semplici e asset procedurali/gratuiti; nessun render definitivo ad alta risoluzione.
+
+## 6. Requisiti funzionali P0
+
+* Brief YAML → `Production` → screenplay (provider LLM) → shot → USS per scena.
+* Validazione: JSON Schema USS, continuità (identità, illuminazione, tempo), fonti dei claim,
+  camera fuori dalla geometria, validatori dei plugin usati.
+* Gate QA: con errori il render non parte (niente spesa su scene invalide).
+* Asset: voci (identità stabile per voce), musica, mix stereo + ambisonics FOA.
+* Render tramite coda persistente consumata da worker (inline o processi separati).
+* Delivery: flat 2D, stereo 3D, VR180, VR360 ODS, fulldome, spatial (master SBS), pacchetto
+  interattivo (glTF + USD + manifest device-neutral).
+* Report QA e manifest di riproducibilità per ogni run.
+* Controllo costi con prenotazione, commit, rilascio, cap mensile e budget per produzione.
+
+## 7. Fuori scope P0
+
+Provider commerciali, render finali, Unreal, Gaussian splatting, lip sync, MV-HEVC,
+UI web, multi-utente, plugin diversi da Generic/Astronomy.
+Vedi [ROADMAP](docs/ROADMAP.md).
+
+## 8. Criteri di accettazione
+
+Vedi [ACCEPTANCE.md](docs/ACCEPTANCE.md) (ogni criterio è collegato al test che lo verifica).
+
+## 9. App macOS – obiettivo
+
+**Immersive AI Studio per macOS**: app nativa (Apple Silicon, macOS 15+) con cui Andrea crea
+documentari e cortometraggi immersivi dal brief al video finale (flat 2D, stereo 3D, VR180, VR360,
+fulldome). L'app **non riscrive il motore**: lo pilota tramite un contratto stabile.
+
+Criterio di successo: sul Mac di Andrea, aprendo `productions/saturn.yaml`, si ottiene un video
+draft flat 2D con voce italiana maschile (Qwen3-TTS), musica (ACE-Step) e mappe reali; con un click
+approvato, la stessa produzione in qualità cinematic su RunPod entro il budget.
+
+## 10. App macOS – requisiti
+
+### Vincoli non negoziabili
+1. Budget massimo **100 EUR/mese** su tutti i servizi a pagamento. Nessun acquisto senza
+   autorizzazione esplicita di Andrea.
+2. **Ogni job a pagamento si approva prima** (render, voce, musica): l'app mostra secondi GPU, EUR,
+   spesa del mese, residuo, e parte solo dopo "Approva e spendi". `cinematic` richiede anche
+   `approval: approved` nel brief.
+3. **Un job pagato non si perde mai e non si ripaga mai**: ID del job remoto salvato prima
+   dell'attesa, ri-aggancio alla ripresa, output scritto su disco man mano e in modo atomico,
+   nessun ritentativo automatico a pagamento senza nuova approvazione, costo dei blocchi riusciti
+   sempre registrato, output versionati (cartella con data/ora) senza sovrascrivere i precedenti.
+4. **Licenze pulite**: solo modelli e asset con uso commerciale permesso; licenza, credito, URL e
+   sha256 per ogni asset; `CREDITS.txt` e titoli di coda generati.
+5. **Segreti** mai nel repo né nei log. Sul Mac: Keychain, passati al motore solo via ambiente.
+6. **Architettura del motore invariata**: il Core non importa `ias_plugins` e non contiene letterali
+   di dominio; l'app parla col motore solo tramite il contratto `ias serve`.
+7. Lingua: UI in italiano (localizzabile); codice, commenti e nomi in inglese; documentazione in
+   italiano.
+
+### Dove gira cosa (decisione di Andrea, 2026-12-09)
+| Lavoro | Predefinito | Alternativa |
+|---|---|---|
+| Preview (ray-caster) | Mac, gratis | – |
+| Render draft | RunPod (~0,50 EUR per Saturno flat 2D, ~20 min) | Mac, Cycles Metal, gratis (~1 h 40 min misurati su M1 Pro) |
+| Render cinematic | RunPod | – |
+| Voce Qwen3-TTS, musica ACE-Step | RunPod | nessuna in locale (vedi sotto) |
+
+Il Mac di riferimento (M1 Pro, 16 GB RAM, ~25 GB liberi) non ospita i pesi dei modelli audio.
+Offline l'app produce comunque video con voce di sistema e musica procedurale (provider gratuiti
+già presenti). Voce e musica già pagate si riusano dalla cache finché testo, voce e seed non cambiano.
+
+### Schermate
+1. **Progetti**: produzioni (brief YAML), stato, ultimo render, spesa per produzione.
+2. **Editor brief**: form + YAML affiancati, validazione live, plugin, delivery, voce, musica, budget.
+3. **Storyboard**: scene, battute (testo originale e testo parlato), claim con fonti, inquadrature con
+   preview e avvisi QA.
+4. **Provini**: ascolto voce e musica prima del render; rigenerazione di una singola battuta.
+5. **Render**: qualità e destinazione, stima calibrata, spesa mensile e residuo, "Approva e spendi",
+   progresso per scena/frame, log, annullamento.
+6. **Output**: player (2D; SBS ed equirect navigabile), report QA, manifest, crediti, export, versioni
+   precedenti.
+7. **Impostazioni**: Keychain (`RUNPOD_API_KEY`, token GHCR), endpoint, prezzo, cap mensile, salute
+   endpoint, freschezza dell'immagine worker.
+
+## 11. App macOS – architettura e stack
+
+Dettagli e alternative scartate in [ADR-0008](docs/adr/0008-app-macos.md).
+
+* **Frontend**: SwiftUI + Swift Concurrency, `@Observable`, pacchetto SwiftPM in `apps/macos/`.
+  Stato dell'app in file JSON; la fonte di verità della pipeline resta lo store SQLite del motore.
+* **Ponte**: sottocomando `ias serve` (modulo `immersive_studio/serve/`, fuori da `core/`):
+  JSON-lines su stdin/stdout, contratto versionato, schema pubblicato in `schemas/`. All'avvio il
+  processo riserva lo stdout reale al canale dati e dirotta fd 1 su stderr, così nessun
+  sottoprocesso può sporcare il canale.
+* **Ambiente Python**: creato dall'app con `uv` in
+  `~/Library/Application Support/ImmersiveAIStudio` (solo il motore: nessun peso di modelli).
+* **Blender**: app installata (`IAS_BLENDER`, configurabile); Cycles Metal già rilevato dal runtime.
+* **RunPod**: endpoint serverless `ias-gpu-worker`; l'immagine worker include render, voce e musica.
+* **Stima costi**: fattore di correzione calcolato dallo storico stimato/reale (tabella `costs` +
+  billing API) al posto del margine fisso.
+* **Distribuzione**: build locale non firmata; firma e notarizzazione solo dopo l'ok di Andrea
+  (Apple Developer Program ~99 USD/anno).
+
+## 12. App macOS – task
+
+Stati: da fare · in corso · completato. Un PR per task, CI verde, nessun test disattivato.
+I task che toccano i file in `.github/worker-code-paths.txt` richiedono il rebuild dell'immagine
+worker (~40 min, gratis) prima di un job a pagamento.
+
+| # | Task | Stato | Rebuild worker |
+|---|---|---|---|
+| T0 | PRD unico in radice + ADR-0008 | completato | no |
+| T1 | Sicurezza dei job pagati: ID job RunPod persistito per blocco, ri-aggancio, blocchi già su disco saltati, nessun ritentativo automatico a pagamento, costo parziale registrato, output versionati | completato (PR #26) | sì |
+| T2 | Ponte `ias serve` + schema e test del contratto | completato (PR #25) | no |
+| T3 | Voce (Qwen3-TTS) e musica (ACE-Step) su RunPod: handler nel worker, provider remoti con stima/approvazione, cache | da fare | sì |
+| T4 | App SwiftUI: Progetti ed Editor brief con validazione via ponte | da fare | no |
+| T5 | Render dall'app: preview, draft locale Metal con progresso per frame e annullamento (callback di fase e di frame nella pipeline, annullamento del job RunPod remoto), `archive_exports` collegato a CLI e ponte, player, report QA | da fare | sì |
+| T6 | RunPod nell'app: Keychain, stima calibrata, "Approva e spendi", spesa reale, freschezza immagine | da fare | no |
+| T7 | Provini voce/musica e rigenerazione della singola battuta | da fare | no |
+| T8 | VR e fulldome: anteprima navigabile; titoli di coda con crediti | da fare | da valutare |
+| T9 | Packaging (solo dopo l'ok di Andrea sui costi di firma) | da fare | no |
+
+Ordine: T1 e T2 in parallelo (file distinti) → T3 → T4 → T5 → T6 → T7 → T8 → T9.
+
+## 13. App macOS – decisioni
+
+| Data | Decisione |
+|---|---|
+| 2026-12-09 | PRD unico in radice (`PRD.md`); `docs/PRD.md` spostato qui. |
+| 2026-12-09 | RunPod predefinito per draft, cinematic, voce e musica; render draft locale (Cycles Metal) resta come opzione gratuita. Nessun modello audio in locale. |
+| 2026-12-09 | Il `run_id` resta deterministico (evita di ripagare); il versionamento avviene sugli output esportati. |
+| 2026-12-09 | T1: la spesa si salda per ID del job remoto (tabella `billed_jobs`), nella stessa transazione del ledger: ogni job RunPod è contato una volta sola tra errori e riprese. Un job a pagamento ha un solo tentativo per approvazione. Un job remoto fallito che riporta tempo è registrato a quel costo; uno in timeout a 0 EUR. |
+| 2026-12-09 | T2: protocollo `ias serve` 1.0.0; ogni run in un processo figlio; run a pagamento rifiutati senza `approval.approved_total_eur` (tolleranza 1 % + 0,01 EUR sulla stima ricalcolata). USD RunPod contati 1:1 come EUR. |
+| 2026-12-09 | Misura su M1 Pro: draft 960×540 con mappe reali ≈ 6,5 s/frame su Cycles Metal (Blender 5.3.0). |
+
+Limiti noti da chiudere nei task successivi:
+* Il ponte non annulla un job RunPod già inviato (T5, ora possibile con l'ID persistito da T1).
+* Il controllo di approvazione del ponte copre solo il render: va esteso a voce e musica (T3).
+* Da verificare sulla documentazione RunPod: risposta di `/status` per job scaduti e durata di
+  conservazione dei risultati; se un risultato scade prima del ri-aggancio il blocco è ripagato (T3).
+* `tests/test_worker_paths.py` fallisce se il percorso del repo contiene spazi (difetto del test).
+
+Domande aperte: posizione del file di riferimento `voce-italiana/saturno-voce-qwen.mp3` (non è in
+`main`); costo reale di voce e musica su RunPod (da misurare al primo provino, T3).

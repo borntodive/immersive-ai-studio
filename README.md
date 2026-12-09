@@ -30,7 +30,7 @@ educativi e, in futuro, esperienze interattive.
   `immersive_studio.plugins` e si abilitano da configurazione. Un test lo verifica (AST + run
   con il pacchetto Astronomy rimosso dall'interprete).
 
-Documentazione: [PRD](docs/PRD.md) · [Architettura](docs/ARCHITECTURE.md) ·
+Documentazione: [PRD](PRD.md) · [Architettura](docs/ARCHITECTURE.md) ·
 [Modello dati](docs/DATA_MODEL.md) · [USS](docs/USS.md) · [Roadmap](docs/ROADMAP.md) ·
 [Criteri di accettazione P0](docs/ACCEPTANCE.md) · [ADR](docs/adr/)
 
