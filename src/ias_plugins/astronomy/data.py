@@ -17,6 +17,8 @@ SOURCES = [
     ReferenceSource(id="nssdc-saturn-moons", title="Saturnian Satellite Fact Sheet", publisher="NASA NSSDCA",
                     url="https://nssdc.gsfc.nasa.gov/planetary/factsheet/saturniansatfact.html",
                     license="Public domain"),
+    ReferenceSource(id="nasa-enceladus", title="Enceladus", publisher="NASA Science",
+                    url="https://science.nasa.gov/saturn/moons/enceladus/", license="Public domain"),
 ]
 
 BODIES = {
@@ -56,6 +58,11 @@ CLAIMS = [
                  value=136775.0, unit="km", source_ids=["nssdc-saturn-rings"], verified=True),
     FactualClaim(id="saturn.cassini_division", statement="The Cassini Division separates the A and B rings.",
                  source_ids=["nssdc-saturn-rings"], verified=True),
+    FactualClaim(id="saturn.enceladus_radius", statement="Enceladus' mean radius is about 252 km.",
+                 value=252.1, unit="km", source_ids=["nssdc-saturn-moons"], verified=True),
+    FactualClaim(id="saturn.enceladus_jets",
+                 statement="Jets of water vapour and icy particles escape from fractures in Enceladus' crust, "
+                           "fed by a global ocean beneath the ice.", source_ids=["nasa-enceladus"], verified=True),
     FactualClaim(id="saturn.titan_radius", statement="Titan's radius is about 2,575 km.",
                  value=2574.7, unit="km", source_ids=["nssdc-saturn-moons"], verified=True),
 ]
@@ -72,6 +79,9 @@ _SSS_CREDIT = "Solar System Scope (INOVE), based on NASA/JPL mission imagery"
 # Verified copies are mirrored into ./assets (CC BY 4.0 allows redistribution with attribution) by
 # `ias assets mirror` and pinned here; upstream files have been seen to change between downloads.
 _ASSETS = Path(__file__).parent / "assets"
+_PJ = "https://assets.science.nasa.gov/content/dam/science/psd/photojournal/pia"
+_JPL_POLICY = "JPL Image Use Policy (any purpose, with credit)"
+_CASSINI_CREDIT = "NASA/JPL-Caltech/Space Science Institute (Cassini ISS)"
 _PINNED = {  # mirrored by the mirror-assets workflow, run 48036473373 (2026-12-08)
     "2k_saturn.jpg": "54a900ca9bf7ab62e70f862852759abdf342e6d6436a95a2fe9ebdb6bcd3bbac",  # 2048x1024
     "8k_saturn.jpg": "0d39a4a490c87c3edabe00a3881a29bb3418364178c79c534fe0986e97e09853",  # 4096x2048 as served
@@ -92,5 +102,22 @@ TEXTURES = {
                                mirror_path=str(_ASSETS / "2k_saturn_ring_alpha.png")),
         # radial extent the ring strip is mapped to (km): C-ring inner edge -> A-ring outer edge
         "rings_extent_km": (74658.0, 136775.0),
-    }
+    },
+    # Cassini ISS global mosaics (simple cylindrical), downscaled on mirror. JPL image use policy:
+    # any purpose, credit required, no implied endorsement.
+    "mimas": {"globe": {"2k": ExternalAsset(
+        id="mimas-globe", url=f"{_PJ}/pia14/pia14926/PIA14926.jpg", license=_JPL_POLICY, credit=_CASSINI_CREDIT,
+        source_url="https://science.nasa.gov/resource/map-of-mimas-june-2012-unannotated",
+        notes="Cassini ISS global map of Mimas (PIA14926), equidistant projection", max_width=4096,
+        sha256=_PINNED.get("mimas_pia14926.jpg", ""), mirror_path=str(_ASSETS / "mimas_pia14926.jpg"))}},
+    "enceladus": {"globe": {"2k": ExternalAsset(
+        id="enceladus-globe", url=f"{_PJ}/pia14/pia14937/PIA14937.jpg", license=_JPL_POLICY, credit=_CASSINI_CREDIT,
+        source_url="https://science.nasa.gov/resource/map-of-enceladus-december-2011-unannotated",
+        notes="Cassini ISS global map of Enceladus (PIA14937), equidistant projection", max_width=4096,
+        sha256=_PINNED.get("enceladus_pia14937.jpg", ""), mirror_path=str(_ASSETS / "enceladus_pia14937.jpg"))}},
 }
+
+# Background sky: the whole celestial sphere (stars + Milky Way) as an equirect map.
+SKY = ExternalAsset(id="stars-milky-way", url=f"{_SSS}8k_stars_milky_way.jpg", license="CC BY 4.0",
+                    credit=_SSS_CREDIT, source_url=_SSS_PAGE, notes="equirect celestial sphere, stars and Milky Way",
+                    sha256=_PINNED.get("8k_stars_milky_way.jpg", ""), mirror_path=str(_ASSETS / "8k_stars_milky_way.jpg"))

@@ -20,7 +20,9 @@ def appearance_signature(spec: SceneSpec, continuity_id: str) -> str:
     parts = []
     for n in spec.nodes:
         if n.continuity_id == continuity_id:
-            local = n.id.split("/", 1)[-1]  # node ids are "<entity>/<part>"
+            # node ids are "<entity>/<part>"; the entity root itself is compared as "<root>", so two
+            # environment entries sharing a continuity id (same place, other framing/params) match
+            local = n.id.split("/", 1)[1] if "/" in n.id else "<root>"
             parts.append((local, n.geometry.model_dump(mode="json"), n.material.model_dump(mode="json"),
                           n.transform.scale))
     return stable_hash(sorted(parts, key=lambda p: json.dumps(p, sort_keys=True)))

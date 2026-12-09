@@ -16,7 +16,7 @@ from immersive_studio.core.plugins import BasePlugin, ProductionPreset, Template
 from immersive_studio.core.uss import (Annulus, AnimationChannel, Empty, Keyframe, LatitudeBands, Light, Material,
                                        Node, RadialBand, RadialBands, SceneSpec, Sphere, TextureMap, Transform)
 
-from .data import BODIES, CLAIMS, SOURCES, TEXTURES
+from .data import BODIES, CLAIMS, SKY, SOURCES, TEXTURES
 
 TOL = 0.005  # 0.5 % relative tolerance against reference values
 
@@ -65,6 +65,10 @@ def planetary_system(params: dict[str, Any], ctx: TemplateContext) -> TemplateRe
         nodes.append(Node(id=mid, name=mname, kind="subject", continuity_id=cid, parent=f"{rid}/{key}",
                           geometry=Sphere(radius=m["radius_km"]), transform=Transform(translation=pos),
                           material=Material(base_color=m["color"])))
+        mtex = TEXTURES.get(mname) if params.get("reference_textures", True) else None
+        if mtex:
+            nodes[-1].material.texture = TextureMap(asset_id=mtex["globe"]["2k"].id, mapping="equirect")
+            assets.append(mtex["globe"]["2k"])
         anims += orbit(mid, {"a_km": m["a_km"], "period_d": m["period_d"], "phase_deg": math.degrees(phase),
                              "time_scale": params.get("time_scale", 20000.0)}, ctx)
     az, el = math.radians(params.get("sun_azimuth_deg", -60.0)), math.radians(params.get("sun_elevation_deg", 12.0))
@@ -75,11 +79,15 @@ def planetary_system(params: dict[str, Any], ctx: TemplateContext) -> TemplateRe
                          "tilt_nodes": {f"{rid}/{key}": key},
                          "scale": scale,
                          "scale_disclosure": params.get("scale_disclosure", "")}}
+    sky = {"type": "starfield", "zenith": "#000000", "horizon": "#020308", "ambient": 0.02, "star_density": 0.0018}
+    if params.get("reference_sky", params.get("reference_textures", True)):
+        sky.update(texture=TextureMap(asset_id=SKY.id, mapping="equirect"),
+                   texture_strength=float(params.get("sky_strength", 0.35)))
+        assets.append(SKY)
     return TemplateResult(
         nodes=nodes, animations=anims, external_assets=assets,
         lights=[Light(id="sun", direction=sun_dir, intensity=float(params.get("exposure", 1.5)), color="#fff4e0")],
-        sky={"type": "starfield", "zenith": "#000000", "horizon": "#020308", "ambient": 0.02,
-             "star_density": 0.0018},
+        sky=sky,
         units="km", meters_per_unit=1000.0, extensions=ext,
         claim_ids=[c.id for c in CLAIMS if c.id.startswith(key)],
         source_ids=[s.id for s in SOURCES],
@@ -170,7 +178,7 @@ class AstronomyPlugin(BasePlugin):
         out = []
         for tex in TEXTURES.values():
             out += list(tex["globe"].values()) + ([tex["rings"]] if "rings" in tex else [])
-        return out
+        return out + [SKY]
 
     def presets(self):
         return [ProductionPreset("planetarium_fulldome", "Fulldome planetarium show", ["fulldome", "flat_2d"]),

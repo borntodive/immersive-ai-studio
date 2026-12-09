@@ -47,6 +47,14 @@ from .uss import AudioCue, CameraSpec, Light, Provenance, SceneSpec, Sky, json_s
 STAGE_VERSION = "0.1.0"
 
 
+
+def _texture_ids(spec: SceneSpec) -> set[str]:
+    """Asset ids of every image bound in a scene (node materials and sky)."""
+    ids = {n.material.texture.asset_id for n in spec.nodes if n.material.texture}
+    if spec.sky.texture is not None:
+        ids.add(spec.sky.texture.asset_id)
+    return ids
+
 class PipelineBlocked(RuntimeError):
     def __init__(self, msg: str, report: QualityReport | None = None):
         super().__init__(msg)
@@ -314,22 +322,23 @@ class Pipeline:
             self.credits.append({"asset": aid, "credit": asset.credit, "license": asset.license,
                                  "source_url": asset.source_url or asset.url, "url": asset.url, "sha256": digest,
                                  "notes": asset.notes})
+        def bind(tex, origin: str) -> bool:
+            if tex.asset_id in resolved:
+                tex.sha256 = resolved[tex.asset_id]
+                return True
+            if tex.asset_id not in self._ext_assets:  # never render an untracked image
+                self.asset_issues.append(QualityIssue(
+                    severity="error", code="asset.undeclared", subject=tex.asset_id, origin=origin,
+                    message="texture references an asset without declared licence/provenance"))
+            return False
+
         for spec in specs:
             for node in spec.nodes:
-                tex = node.material.texture
-                if tex is None:
-                    continue
-                if tex.asset_id in resolved:
-                    tex.sha256 = resolved[tex.asset_id]
-                else:  # undeclared or unavailable: never render an untracked image
-                    if tex.asset_id not in self._ext_assets:
-                        self.asset_issues.append(QualityIssue(
-                            severity="error", code="asset.undeclared", subject=tex.asset_id, origin=node.id,
-                            message="texture references an asset without declared licence/provenance"))
+                if node.material.texture is not None and not bind(node.material.texture, node.id):
                     node.material.texture = None
-            spec.provenance.source_ids += [f"asset:{a}" for a in sorted(resolved)
-                                           if any(n.material.texture and n.material.texture.asset_id == a
-                                                  for n in spec.nodes)]
+            if spec.sky.texture is not None and not bind(spec.sky.texture, f"{spec.id}/sky"):
+                spec.sky.texture = None
+            spec.provenance.source_ids += [f"asset:{a}" for a in sorted(_texture_ids(spec)) if a in resolved]
 
     def _fps(self, prod: Production) -> int:
         return self.cfg.render_fps or prod.fps
@@ -342,7 +351,7 @@ class Pipeline:
         spec.animations += res.animations
         spec.lights += res.lights
         if res.sky:
-            spec.sky = spec.sky.model_copy(update=res.sky)
+            spec.sky = Sky.model_validate({**spec.sky.model_dump(), **res.sky})  # validated, nested models
         if res.units:
             spec.units = res.units
         if res.meters_per_unit:
@@ -563,8 +572,7 @@ class Pipeline:
                 "uss_path": str(uss_path), "projection": prof.projection, "eyes": list(prof.eyes),
                 "width": prof.eye_width, "height": prof.eye_height, "frames": frames, "fps": fps,
                 "out_dir": str(out_dir), "backend": bid, "quality": q,
-                "textures": {n.material.texture.asset_id: self.texture_paths[n.material.texture.asset_id]
-                             for n in spec.nodes if n.material.texture},
+                "textures": {a: self.texture_paths[a] for a in sorted(_texture_ids(spec))},
                 "supersample": self.cfg.supersample if bid == "preview_raycast" else 1})
             job_ids.append(jid)
             scene_dirs.append(out_dir)
