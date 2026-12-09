@@ -209,12 +209,16 @@ class Server:
     # ------------------------------------------------------------------ methods
     def hello(self, p: dict) -> dict:
         from ..render.base import backends
-        caps = ["brief.validate.positions", "run.progress", "run.cancel", "approval.paid"]
+        from ..providers.runpod_audio import RunPodQwen3TTS
+        caps = ["brief.validate.positions", "run.progress", "run.cancel", "approval.paid", "approval.run_cap",
+                "estimate.breakdown"]
         bks = backends()
         if bks["blender"].available():
             caps.append("render.blender.local")
         if bks["runpod"].available():
             caps.append("render.runpod")
+        if RunPodQwen3TTS().available():  # IAS_RUNPOD_AUDIO_ENDPOINT + RUNPOD_API_KEY
+            caps.append("audio.runpod")
         if os.environ.get("RUNPOD_API_KEY"):
             caps.append("spend.runpod_billing")
         return {"protocol": PROTOCOL_VERSION, "engine": __version__, "capabilities": caps, "methods": METHODS,
@@ -256,12 +260,17 @@ class Server:
         prod, text, path = self._production(p, p.get("plugins"))
         cfg = self._config(p, workdir)
         pipe = self._pipeline(cfg)
-        paid = compat.render_is_paid(pipe)
+        components = compat.paid_components(pipe, prod)  # voice / music / render: env only, no network
+        paid = bool(components)
         est = None
         if paid:
-            est, external = self._approve_paid(p, pipe, prod, cfg)
-            cfg.update(allow_paid=True, external_spent_month_eur=external)
+            est, external, limit = self._approve_paid(p, pipe, prod, cfg, components)
             pipe.cfg.allow_paid = True  # part of the run fingerprint
+            # the approval covers this attempt's new spend; the engine caps the run id cumulatively,
+            # so what earlier attempts of the same run already settled is added to the cap
+            prior = pipe.costs.spent_run(compat.run_id(pipe, prod), committed_only=True)
+            cfg.update(allow_paid=True, external_spent_month_eur=external,
+                       approved_total_eur=round(prior + limit, 6))
         run_id = compat.run_id(pipe, prod)
         if path is None:  # inline brief: the child needs a file
             path = str(workdir / "serve" / "briefs" / f"{hashlib.sha256(text.encode()).hexdigest()[:16]}.yaml")
@@ -271,14 +280,16 @@ class Server:
         return {"run_id": run_id, "workdir": str(workdir), "run_dir": str(workdir / "runs" / run_id),
                 "state": "running", "paid": paid, "estimate": est, "pid": h.proc.pid}
 
-    def _approve_paid(self, p: dict, pipe, prod, cfg: dict) -> tuple[dict, float]:
-        """Gate for paid backends. Refusal without approval is free: nothing is estimated or called."""
+    def _approve_paid(self, p: dict, pipe, prod, cfg: dict, components: list[str]) -> tuple[dict, float, float]:
+        """Gate for any paid component (voice, music, render). Refusal without approval is free:
+        nothing is estimated or called. Returns (fresh estimate, RunPod month spend, approved limit)."""
         from . import compat
         approval = p.get("approval")
         if not approval:
             raise ServeError("approval_required",
-                             "this run uses a paid backend: call estimate, show it, then resend run.start with "
-                             "approval.approved_total_eur", {"backend": compat.backend_id(pipe), "paid": True})
+                             f"this run spends money ({', '.join(components)}): call estimate, show it, then resend "
+                             "run.start with approval.approved_total_eur",
+                             {"backend": compat.backend_id(pipe), "paid": True, "components": components})
         approved = float(approval["approved_total_eur"])
         est = self._estimate(pipe, prod)
         limit = approved * (1 + APPROVAL_TOLERANCE_REL) + APPROVAL_TOLERANCE_EUR
@@ -299,7 +310,7 @@ class Server:
             if est["month_spent_eur"] + external + est["total_eur"] > cfg["monthly_cap_eur"] + 1e-9:
                 raise ServeError("over_budget", "monthly cap would be exceeded including RunPod billing",
                                  {"estimate": est, "runpod_month_usd": external})
-        return est, external
+        return est, external, limit
 
     def _known(self, run_id: str, workdir: Path) -> bool:
         if self.runs.get(run_id) is not None or (workdir / "runs" / run_id).is_dir():

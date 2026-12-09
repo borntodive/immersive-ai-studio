@@ -51,6 +51,9 @@ class ProviderResult:
     actual_cost_eur: float = 0.0
     placeholder: bool = False  # True when output is a stand-in (QA flags it)
     license_spdx: str = "LicenseRef-Generated"
+    # remote paid work: every remote job billed for this result, ``{"id", "cost_eur", "billed_ms"}``
+    # with a globally unique ``id``; the hub settles the reservation with it by remote job id
+    billed: list[dict] | None = None
 
 
 @runtime_checkable

@@ -29,6 +29,11 @@ def render_is_paid(pipe: Pipeline) -> bool:
     return bool(getattr(pipe.render_backends[backend_id(pipe)], "paid", False))
 
 
+def paid_components(pipe: Pipeline, prod: Production) -> list[str]:
+    """Paid parts of the run (``voice``, ``music``, ``render``), from configuration only (public API)."""
+    return pipe.paid_components(prod)
+
+
 def source_issues(registry: PluginRegistry, prod: Production) -> list[QualityIssue]:
     """Claim/source traceability part of the validation gate, without a store or providers.
 

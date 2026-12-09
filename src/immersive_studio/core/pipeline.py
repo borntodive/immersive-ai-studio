@@ -32,7 +32,8 @@ from ..render.base import backends
 from ..render.quality import quality
 from ..providers.base import Capability, ProviderRequest
 from ..providers.hub import CallContext, ProviderHub
-from ..providers.local import default_providers
+from ..providers.local import WORDS_PER_SECOND, default_providers
+from ..providers.runpod_audio import REMOTE_AUDIO_IDS, remote_audio_providers
 from ..workers.worker import Worker
 from . import continuity, validators
 from .cinematography import node_position, plan_camera
@@ -79,10 +80,15 @@ class StudioConfig:
     # not part of the run fingerprint
     external_spent_month_eur: float = 0.0
     fetch_external_assets: bool = True  # download licensed reference assets (cached under workdir)
+    # Remote engines come first and are used whenever configured (endpoint + key); a paid one without
+    # approved spending stops the run instead of falling back to a local engine.
     provider_preferences: dict[str, list[str]] = field(default_factory=lambda: {
-        "llm": ["local.template_llm"], "tts": ["local.qwen3_tts", "local.kokoro_tts", "local.system_tts",
-                                                          "local.placeholder_tts"],
-        "music": ["local.ace_step_music", "local.procedural_music"]})
+        "llm": ["local.template_llm"], "tts": ["runpod.qwen3_tts", "local.qwen3_tts", "local.kokoro_tts",
+                                                          "local.system_tts", "local.placeholder_tts"],
+        "music": ["runpod.ace_step_music", "local.ace_step_music", "local.procedural_music"]})
+    # cumulative paid spend approved for this run id, all attempts included (None: no per-run cap);
+    # not part of the run fingerprint
+    approved_total_eur: float | None = None
 
 
 @dataclass
@@ -103,20 +109,34 @@ class Pipeline:
         self.cfg.workdir = Path(self.cfg.workdir)
         self.store = store or Store(self.cfg.workdir / "studio.db")
         self.costs = CostGuard(self.store, CostPolicy(config.monthly_cap_eur, config.allow_paid,
-                                                          external_spent_month_eur=config.external_spent_month_eur))
+                                                          external_spent_month_eur=config.external_spent_month_eur,
+                                                          approved_run_eur=config.approved_total_eur))
         self.registry = registry or PluginRegistry(config.enabled_plugins).discover()
         self.hub = hub or ProviderHub(self.costs, config.provider_preferences)
         if hub is None:
-            for p in default_providers():
+            for p in [*default_providers(), *remote_audio_providers()]:
                 self.hub.register(p)
+        for p in self.hub.all():  # content-addressed cache of paid audio, shared by every run of the workdir
+            if hasattr(p, "set_cache_dir"):
+                p.set_cache_dir(self.cfg.workdir / "cache" / "audio")
+        self._estimating = False
         self.events: list[tuple[str, str]] = []
         self.render_backends = render_backends or backends()
         self.quality = quality(config.quality)
 
     # ------------------------------------------------------------------ helpers
+    @staticmethod
+    def _stage_hash(name: str, inputs: Any) -> str:
+        return stable_hash({"stage": name, "v": STAGE_VERSION, "in": inputs})
+
+    def _stage_lookup(self, name: str, inputs: Any, valid: Callable[[Any], bool] | None = None) -> Any | None:
+        """Cached output of a stage, without recording or computing anything."""
+        cached = self.store.cached_stage(name, self._stage_hash(name, inputs))
+        return cached if cached is not None and (valid is None or valid(cached)) else None
+
     def _stage(self, run_id: str, name: str, inputs: Any, fn: Callable[[], Any],
                valid: Callable[[Any], bool] | None = None) -> Any:
-        h = stable_hash({"stage": name, "v": STAGE_VERSION, "in": inputs})
+        h = self._stage_hash(name, inputs)
         cached = self.store.cached_stage(name, h)
         if cached is not None and (valid is None or valid(cached)):
             self.store.record_stage(run_id, name, h, "done", cached)
@@ -143,30 +163,86 @@ class Pipeline:
         return ok
 
     # ------------------------------------------------------------------ run
-    def _fingerprint(self, prod: Production) -> tuple[dict, str]:
+    def _fingerprint(self, prod: Production, allow_paid: bool | None = None) -> tuple[dict, str]:
         cfg_fp = {k: (str(v) if isinstance(v, Path) else v) for k, v in self.cfg.__dict__.items()
-                  if k not in ("workdir", "worker_mode", "external_spent_month_eur")}
+                  if k not in ("workdir", "worker_mode", "external_spent_month_eur", "approved_total_eur")}
+        if allow_paid is not None:
+            cfg_fp["allow_paid"] = allow_paid
+        # Remote engines are used only when configured, like optional local ones: which engine made a
+        # clip is part of each stage key, not of the run id (an interrupted paid render keeps its run).
+        cfg_fp["provider_preferences"] = {cap: [i for i in ids if i not in REMOTE_AUDIO_IDS]
+                                          for cap, ids in (cfg_fp.get("provider_preferences") or {}).items()}
         return cfg_fp, f"{prod.id}-{stable_hash({'p': prod.model_dump(mode='json'), 'c': cfg_fp})[:10]}"
 
-    def estimate(self, prod: Production) -> dict[str, Any]:
-        """Dry run: screenplay + USS compile, then the render cost estimate per delivery.
+    def run_id(self, prod: Production, allow_paid: bool | None = None) -> str:
+        """Deterministic run id of ``prod`` under this configuration (optionally with ``allow_paid``)."""
+        return self._fingerprint(prod, allow_paid)[1]
 
-        Nothing is rendered and nothing paid is called (the local LLM stage is free);
-        use it to show the expected spend before authorising a paid run.
+    def paid_components(self, prod: Production) -> list[str]:
+        """Which parts of a run would spend money: ``voice``, ``music``, ``render`` (no network, no cost)."""
+        out = []
+        if any(sc.narration or sc.dialogue for sc in prod.iter_scenes()) and self.hub.preferred(Capability.TTS).paid:
+            out.append("voice")
+        if prod.metadata.get("music") and self.hub.preferred(Capability.MUSIC).paid:
+            out.append("music")
+        if getattr(self.render_backends[self._backend_id()], "paid", False):
+            out.append("render")
+        return out
+
+    def estimate(self, prod: Production) -> dict[str, Any]:
+        """Dry run: screenplay + USS compile, then the cost estimate of voice, music and render.
+
+        Nothing is rendered and no paid provider is called or submitted to: with a paid voice the
+        narration is timed on cached clips when present, otherwise on its word count. Use it to show
+        the expected spend before authorising a paid run.
         """
         self.events = []
         _, run_id = self._fingerprint(prod)
+        # ids of the real run this estimate is for (before _prepare times the production in place)
+        real_ids = {flag: self.run_id(prod, flag) for flag in (False, True)}
         run_id += "-estimate"
         run_dir = self.cfg.workdir / "runs" / run_id
         run_dir.mkdir(parents=True, exist_ok=True)
         self.registry.require(prod)
-        specs = self._prepare(run_id, CallContext(run_id, prod.id, prod.budget_eur), prod, run_dir)
+        self._estimating = True
+        try:
+            specs = self._prepare(run_id, CallContext(run_id, prod.id, prod.budget_eur), prod, run_dir)
+        finally:
+            self._estimating = False
         fps = self._fps(prod)
         n_frames = sum(math.ceil(s.duration_s * fps) for s in specs.values())
         bid = self._backend_id()
         backend = self.render_backends[bid]
-        out: dict[str, Any] = {"backend": bid, "paid": bool(backend.paid), "quality": self.quality.id,
-                               "frames": n_frames, "fps": fps, "deliveries": {}}
+        deliveries = self._render_estimate(prod, specs)
+        render_eur = round(sum(v["eur"] for v in deliveries.values()), 4)
+        render = {"backend": bid, "paid": bool(backend.paid), "eur": render_eur}
+        if any("gpu_seconds" in v for v in deliveries.values()):
+            render["gpu_seconds"] = round(sum(v.get("gpu_seconds", 0.0) for v in deliveries.values()), 1)
+        voice = self._voice_estimate(prod, run_dir)
+        music = self._music_estimate(prod, specs, run_dir)
+        paid = render["paid"] or voice["paid"] or music["paid"]
+        out: dict[str, Any] = {"backend": bid, "paid": paid, "quality": self.quality.id,
+                               "frames": n_frames, "fps": fps, "deliveries": deliveries,
+                               "breakdown": {"voice": voice, "music": music, "render": render},
+                               "audio_uncalibrated": bool((voice["paid"] and not voice.get("calibrated", True))
+                                                          or (music["paid"] and not music.get("calibrated", True)))}
+        out["total_eur"] = round(render_eur + voice["eur"] + music["eur"], 4)
+        # already settled by earlier attempts of the (paid) run this estimate is for
+        out["run_spent_eur"] = round(self.costs.spent_run(real_ids[bool(paid or self.cfg.allow_paid)],
+                                                          committed_only=True), 4)
+        out["month_spent_eur"] = round(self.costs.spent_month(), 4)
+        out["monthly_cap_eur"] = self.cfg.monthly_cap_eur
+        out["production_budget_eur"] = prod.budget_eur
+        out["within_caps"] = (out["month_spent_eur"] + out["total_eur"] <= self.cfg.monthly_cap_eur
+                              and out["total_eur"] <= prod.budget_eur)
+        return out
+
+    def _render_estimate(self, prod: Production, specs: dict[str, SceneSpec]) -> dict[str, dict]:
+        """Render cost per pre-rendered delivery for the (now known) scene durations."""
+        fps = self._fps(prod)
+        n_frames = sum(math.ceil(s.duration_s * fps) for s in specs.values())
+        backend = self.render_backends[self._backend_id()]
+        out: dict[str, dict] = {}
         for d in (self.cfg.deliveries or [d.value for d in prod.deliveries]):
             prof = profile(DeliveryFormat(d), self.cfg.preview_scale * self.quality.resolution_scale)
             if not prof.prerendered:
@@ -177,22 +253,44 @@ class Pipeline:
                    "eyes": len(prof.eyes)}
             if hasattr(backend, "estimate_seconds"):
                 est["gpu_seconds"] = round(backend.estimate_seconds(**kw), 1)
-            out["deliveries"][d] = est
-        out["total_eur"] = round(sum(v["eur"] for v in out["deliveries"].values()), 4)
-        out["month_spent_eur"] = round(self.costs.spent_month(), 4)
-        out["monthly_cap_eur"] = self.cfg.monthly_cap_eur
-        out["production_budget_eur"] = prod.budget_eur
-        out["within_caps"] = (out["month_spent_eur"] + out["total_eur"] <= self.cfg.monthly_cap_eur
-                              and out["total_eur"] <= prod.budget_eur)
+            out[d] = est
         return out
+
+    def _voice_estimate(self, prod: Production, run_dir: Path) -> dict[str, Any]:
+        jobs = self._tts_jobs(prod, run_dir)
+        p = self.hub.preferred(Capability.TTS)
+        if not jobs:
+            return {"provider": p.id, "paid": False, "eur": 0.0, "lines_total": 0}
+        if p.paid and hasattr(p, "estimate_batch"):
+            pending = [req for name, inputs, req in jobs.values()
+                       if self._stage_lookup(name, inputs, self._files_exist("path")) is None]
+            est = p.estimate_batch(pending)
+            est["lines_total"] = len(jobs)
+            est["lines_cached"] = len(jobs) - est["lines_missing"]
+            return est
+        eur = round(sum(p.estimate_eur(req) for _, _, req in jobs.values()), 4) if p.paid else 0.0
+        return {"provider": p.id, "paid": bool(p.paid), "eur": eur, "lines_total": len(jobs)}
+
+    def _music_estimate(self, prod: Production, specs: dict[str, SceneSpec], run_dir: Path) -> dict[str, Any]:
+        if not prod.metadata.get("music"):
+            return {"provider": None, "paid": False, "eur": 0.0}
+        p = self.hub.preferred(Capability.MUSIC)
+        req = self._music_request(prod, sum(s.duration_s for s in specs.values()), run_dir / "audio")
+        if not p.paid:
+            return {"provider": p.id, "paid": False, "eur": 0.0}
+        if hasattr(p, "estimate_detail"):
+            return p.estimate_detail(req)
+        return {"provider": p.id, "paid": True, "eur": round(p.estimate_eur(req), 4), "calibrated": False}
 
     def _prepare(self, run_id: str, ctx: CallContext, prod: Production, run_dir: Path) -> dict[str, SceneSpec]:
         # 1. screenplay (LLM provider + plugin narrative rules)
         rules = [r for p in prod.plugins for r in self.registry.get(p.id).narrative_rules()]
+        jobs = self._tts_jobs(prod, run_dir)
+        if not self._estimating:
+            self._prefetch_tts(ctx, jobs)  # a batching (paid) engine makes every missing line in one job
         for sc in prod.iter_scenes():
             # voice-over first: the screenplay is timed on the real length of every narration line
-            durs = [round(probe_wav_s(Path(self._tts(run_id, ctx, prod, n.id, n.text, n.voice_id, run_dir))), 3)
-                    for n in sc.narration]
+            durs = [round(self._voice_s(run_id, ctx, *jobs[n.id]), 3) for n in sc.narration]
             payload = {"id": sc.id, "description": sc.description, "duration_s": sc.metadata["duration_s"],
                        "narration": [n.text for n in sc.narration], "narration_durations": durs,
                        "shots": sc.metadata["shots"]}
@@ -237,7 +335,15 @@ class Pipeline:
         if self.quality.requires_approval and prod.approval != ApprovalState.APPROVED:
             raise PipelineBlocked(f"{self.quality.id} renders require an approved production "
                                   f"(set approval: approved in the brief after review)")
+        paid = [c for c in self.paid_components(prod) if c != "render"]  # render: checked by CostGuard
+        if paid and not self.cfg.allow_paid:  # never a silent fallback to a free engine
+            raise PipelineBlocked(f"the configured {' and '.join(paid)} provider is paid and spending is not "
+                                  f"approved: approve the estimate (allow_paid) or remove the remote audio "
+                                  f"endpoint configuration to use the free local engines")
+        # this process holds no reservation yet: any still open for this run id belongs to a dead attempt
+        self.costs.release_stale(run_id)
         specs = self._prepare(run_id, ctx, prod, run_dir)
+        self._check_run_cap(run_id, prod, specs, run_dir)
 
         # 3. validation gate (schema, continuity, sources, plugin validators)
         report.issues += self.asset_issues
@@ -301,6 +407,22 @@ class Pipeline:
         self._write_report(run_dir, report, prod, cost, self.credits)
         self.store.set_run_status(run_id, "done" if report.passed else "done_with_errors")
         return RunResult(run_id, run_dir, report, manifest, exports, specs, list(self.events))
+
+    def _check_run_cap(self, run_id: str, prod: Production, specs: dict[str, SceneSpec], run_dir: Path) -> None:
+        """With the real voice-over the frame count is exact: stop before music and render if the rest
+        no longer fits the approved run total (paid voice clips stay cached for the next attempt)."""
+        cap = self.cfg.approved_total_eur
+        if cap is None:
+            return
+        spent = self.costs.spent_run(run_id, committed_only=True)
+        music = self._music_estimate(prod, specs, run_dir)["eur"]
+        render = round(sum(v["eur"] for v in self._render_estimate(prod, specs).values()), 4)
+        if spent + music + render > cap + 1e-9:
+            raise PipelineBlocked(
+                f"approved total {cap:.4f} EUR for this run would be exceeded: already spent {spent:.4f} EUR, "
+                f"music {music:.4f} EUR, render {render:.4f} EUR (estimates on the real voice-over length). "
+                f"Nothing else was spent and the paid voice clips are cached: estimate again and approve the "
+                f"new total.")
 
     def _resolve_assets(self, specs: list[SceneSpec]) -> None:
         """Fetch declared external assets; bind them to textures or fall back to procedural looks."""
@@ -478,27 +600,64 @@ class Pipeline:
         return issues
 
     # ------------------------------------------------------------------ assets
-    def _tts(self, run_id, ctx, prod: Production, clip_id: str, text: str, voice_id: str, run_dir: Path) -> str:
-        identity = prod.metadata.get("voices", {}).get(voice_id, voice_id)
-        engine = self.hub.select(Capability.TTS).id  # part of the cache key: a new voice engine re-renders
-        spoken = normalize_for_speech(text, prod.metadata.get("language", "en"))  # digits read in the right language
-        req = ProviderRequest(Capability.TTS, prompt=spoken, seed=prod.style.seed, identity=identity,
-                              out_dir=run_dir / "audio" / "voice",
-                              params={"clip_id": clip_id, "language": prod.metadata.get("language", "en")})
-        return self._stage(run_id, f"tts:{clip_id}", {"text": spoken, "voice": identity, "engine": engine},
-                           lambda: {"path": str(self.hub.call(ctx, req).outputs[0])},
+    def _tts_jobs(self, prod: Production, run_dir: Path) -> dict[str, tuple[str, dict, ProviderRequest]]:
+        """Every voice clip of the production: clip id -> (stage name, stage inputs, provider request)."""
+        engine = self.hub.preferred(Capability.TTS).id  # part of the cache key: a new voice engine re-renders
+        lang = prod.metadata.get("language", "en")
+        voices = prod.metadata.get("voices", {})
+        out_dir = run_dir / "audio" / "voice"
+        jobs: dict[str, tuple[str, dict, ProviderRequest]] = {}
+
+        def add(clip_id: str, text: str, identity: str) -> None:
+            req = ProviderRequest(Capability.TTS, prompt=text, seed=prod.style.seed, identity=identity,
+                                  out_dir=out_dir, params={"clip_id": clip_id, "language": lang})
+            jobs[clip_id] = (f"tts:{clip_id}", {"text": text, "voice": identity, "engine": engine}, req)
+
+        for sc in prod.iter_scenes():
+            for n in sc.narration:  # digits read in the right language
+                add(n.id, normalize_for_speech(n.text, lang), voices.get(n.voice_id, n.voice_id))
+            for d in sc.dialogue:
+                ch = prod.character(d.character_id)
+                add(d.id, d.text, voices.get(ch.voice_id, ch.voice_id or ch.continuity_id))
+        return jobs
+
+    def _prefetch_tts(self, ctx: CallContext, jobs: dict[str, tuple[str, dict, ProviderRequest]]) -> None:
+        pending = [req for name, inputs, req in jobs.values()
+                   if self._stage_lookup(name, inputs, self._files_exist("path")) is None]
+        self.hub.prefetch(ctx, Capability.TTS, pending)
+
+    def _tts(self, run_id, ctx, name: str, inputs: dict, req: ProviderRequest) -> str:
+        return self._stage(run_id, name, inputs, lambda: {"path": str(self.hub.call(ctx, req).outputs[0])},
                            valid=self._files_exist("path"))["path"]
+
+    def _voice_s(self, run_id, ctx, name: str, inputs: dict, req: ProviderRequest) -> float:
+        """Length of a voice clip; while estimating with a paid voice: cached clip or word count, never a call."""
+        if self._estimating:
+            p = self.hub.preferred(Capability.TTS)
+            if p.paid:
+                hit = self._stage_lookup(name, inputs, self._files_exist("path"))
+                path = Path(hit["path"]) if hit else getattr(p, "cached_clip", lambda r: None)(req)
+                if path is not None:
+                    return probe_wav_s(Path(path))
+                return max(1.0, len(req.prompt.split()) / WORDS_PER_SECOND)
+        return probe_wav_s(Path(self._tts(run_id, ctx, name, inputs, req)))
+
+    def _music_request(self, prod: Production, total_s: float, audio_dir: Path) -> ProviderRequest:
+        music = prod.metadata.get("music") or {}
+        return ProviderRequest(Capability.MUSIC, seed=prod.style.seed, out_dir=audio_dir / "music",
+                               params={"mood": music.get("mood", "calm"), "duration_s": total_s,
+                                       **({"prompt": music["prompt"]} if music.get("prompt") else {})})
 
     def _assets(self, run_id, ctx, prod: Production, specs, run_dir: Path) -> dict:
         audio_dir = run_dir / "audio"
-        voices = prod.metadata.get("voices", {})
         cues, offset = [], 0.0
-        tts_id = self.hub.select(Capability.TTS).id  # part of the cache key: a new voice engine re-renders
+        tts_id = self.hub.preferred(Capability.TTS).id
+        jobs = self._tts_jobs(prod, run_dir)
         self.audio_issues: list[QualityIssue] = []
         for sc in prod.iter_scenes():
             lines = sorted(sc.narration, key=lambda x: x.start_s)
             for k, n in enumerate(lines):
-                out = {"path": self._tts(run_id, ctx, prod, n.id, n.text, n.voice_id, run_dir)}
+                out = {"path": self._tts(run_id, ctx, *jobs[n.id])}
                 cues.append({"path": out["path"], "start_s": offset + n.start_s, "gain": 1.0, "role": "narration"})
                 slot_end = lines[k + 1].start_s if k + 1 < len(lines) else specs[sc.id].duration_s
                 dur = probe_wav_s(Path(out["path"]))
@@ -508,14 +667,7 @@ class Pipeline:
                         message=f"line lasts {dur:.2f}s but its slot is {slot_end - n.start_s:.2f}s "
                                 f"(overlaps the next cue / scene cut)"))
             for d in sc.dialogue:
-                ch = prod.character(d.character_id)
-                identity = voices.get(ch.voice_id, ch.voice_id or ch.continuity_id)
-                req = ProviderRequest(Capability.TTS, prompt=d.text, seed=prod.style.seed, identity=identity,
-                                      out_dir=audio_dir / "voice",
-                                      params={"clip_id": d.id, "language": prod.metadata.get("language", "en")})
-                out = self._stage(run_id, f"tts:{d.id}", {"text": d.text, "voice": identity, "engine": tts_id},
-                                  lambda req=req: {"path": str(self.hub.call(ctx, req).outputs[0])},
-                                  valid=self._files_exist("path"))
+                out = {"path": self._tts(run_id, ctx, *jobs[d.id])}
                 cue = next(c for c in specs[sc.id].audio if c.id == d.id)
                 cues.append({"path": out["path"], "start_s": offset + d.start_s, "gain": 1.0, "role": "dialogue",
                              "position": cue.position})
@@ -525,10 +677,8 @@ class Pipeline:
         for p in self.hub.providers(Capability.TTS):  # voices done: free model memory before the music model
             getattr(p, "release", lambda: None)()
         if music:
-            req = ProviderRequest(Capability.MUSIC, seed=prod.style.seed, out_dir=audio_dir / "music",
-                                  params={"mood": music.get("mood", "calm"), "duration_s": total,
-                                          **({"prompt": music["prompt"]} if music.get("prompt") else {})})
-            engine = self.hub.select(Capability.MUSIC).id  # part of the cache key: a new engine re-renders
+            req = self._music_request(prod, total, audio_dir)
+            engine = self.hub.preferred(Capability.MUSIC).id  # part of the cache key: a new engine re-renders
             out = self._stage(run_id, "music", {"mood": music.get("mood"), "prompt": music.get("prompt"), "d": total,
                                                 "seed": prod.style.seed, "engine": engine},
                               lambda: {"path": str(self.hub.call(ctx, req).outputs[0])},
