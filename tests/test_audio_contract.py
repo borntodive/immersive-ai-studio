@@ -69,6 +69,9 @@ def test_client_and_worker_agree_on_contract_1(tmp_path):
     assert _rate(next((res.run_dir / "audio" / "music").glob("music-*.wav"))) == (48000, 2)
     assert _audio_committed(pipe, res.run_id) > 0
     assert len(pipe.store.billed(res.run_id)) == 3
+    # secrets never reach the disk: not in the job ledgers, the cache, the store or the manifest
+    leaks = [str(f) for f in tmp_path.rglob("*") if f.is_file() and b"test-key" in f.read_bytes()]
+    assert not leaks, leaks
 
 
 def test_worker_error_reaches_the_client_as_a_billed_failure(tmp_path):

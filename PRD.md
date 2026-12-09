@@ -208,8 +208,9 @@ secondi di calcolo e versione del contratto.
 * La stima non chiama mai un fornitore a pagamento: usa le clip in cache o una durata stimata dal numero
   di parole, ed è divisa in voce, musica e render. La stima audio è marcata "non calibrata" finché non
   c'è un provino reale.
-* Tetto per run: l'importo approvato entra nel motore; nessuna prenotazione può portare la spesa del run
-  oltre quel tetto. Dopo la voce reale il numero di frame è noto: se il render non rientra più nel tetto
+* Tetto per run: l'importo approvato entra nel motore; nessun nuovo passo a pagamento parte se la sua
+  stima porta la spesa del run oltre quel tetto. Il tetto agisce sulle stime: il costo reale di un passo
+  già partito può superarla (render storico ≈ 1,3× la stima). Dopo la voce reale il numero di frame è noto: se il render non rientra più nel tetto
   il run si ferma prima del render e la voce pagata resta in cache.
 * Il ponte chiede l'approvazione per qualunque componente a pagamento, non solo per il render. Protocollo
   1.1.0 (aggiunta compatibile: stima con le tre voci).
@@ -235,6 +236,8 @@ freddo. Limite di dimensione dell'uscita via `/status`: non documentato, da qui 
 | 2026-12-09 | Misura su M1 Pro: draft 960×540 con mappe reali ≈ 6,5 s/frame su Cycles Metal (Blender 5.3.0). |
 
 Limiti noti da chiudere nei task successivi:
+* Il tetto per run non interrompe un render in corso quando il costo reale supera la stima: controllo
+  tra un blocco e l'altro e stima calibrata in T6.
 * Worker audio mai eseguito su GPU: build completa dell'immagine (~27 GB), caricamento dei modelli
   offline, memoria video su 24 GB, velocità, costo reale e ripetibilità a parità di seme si verificano
   solo con il deploy manuale e un provino approvato.
