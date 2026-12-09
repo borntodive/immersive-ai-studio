@@ -163,7 +163,8 @@ worker (~40 min, gratis) prima di un job a pagamento.
 | T0 | PRD unico in radice + ADR-0008 | completato | no |
 | T1 | Sicurezza dei job pagati: ID job RunPod persistito per blocco, ri-aggancio, blocchi già su disco saltati, nessun ritentativo automatico a pagamento, costo parziale registrato, output versionati | completato (PR #26) | sì |
 | T2 | Ponte `ias serve` + schema e test del contratto | completato (PR #25) | no |
-| T3 | Voce (Qwen3-TTS) e musica (ACE-Step) su RunPod: handler nel worker, provider remoti con stima/approvazione, cache | da fare | sì |
+| T3a | Audio a pagamento, lato motore: client job RunPod condiviso con il render, provider remoti voce e musica, saldo per ID del job remoto anche nell'hub, cache audio per contenuto, stima divisa per voce/musica/render, tetto di spesa approvato per run, ponte 1.1.0 | in corso | no |
+| T3b | Audio a pagamento, lato worker: handler `voice_design`/`tts`/`music`, immagine `ias-audio-worker` con pesi inclusi a revisione fissata, workflow con sola build sui PR e deploy manuale, endpoint dedicato | in corso | immagine audio nuova |
 | T4 | App SwiftUI: Progetti ed Editor brief con validazione via ponte | da fare | no |
 | T5 | Render dall'app: preview, draft locale Metal con progresso per frame e annullamento (callback di fase e di frame nella pipeline, annullamento del job RunPod remoto), `archive_exports` collegato a CLI e ponte, player, report QA | da fare | sì |
 | T6 | RunPod nell'app: Keychain, stima calibrata, "Approva e spendi", spesa reale, freschezza immagine | da fare | no |
@@ -172,6 +173,51 @@ worker (~40 min, gratis) prima di un job a pagamento.
 | T9 | Packaging (solo dopo l'ok di Andrea sui costi di firma) | da fare | no |
 
 Ordine: T1 e T2 in parallelo (file distinti) → T3 → T4 → T5 → T6 → T7 → T8 → T9.
+
+### T3 – progetto (2026-12-09)
+
+**Due endpoint RunPod distinti.** Render: `ias-gpu-worker` (invariato). Audio: `ias-audio-worker`, immagine
+propria (PyTorch CUDA, Qwen3-TTS, ACE-Step 1.5), variabile `IAS_RUNPOD_AUDIO_ENDPOINT`. Motivi: dipendenze
+incompatibili con `bpy`, avvio a freddo del render non appesantito, un job audio non può finire su
+un'immagine render vecchia. I pesi dei modelli sono dentro l'immagine a revisione fissata: la cache modelli
+di RunPod ammette un solo modello per endpoint, un volume di rete è un servizio a pagamento, lo
+scaricamento all'avvio sarebbe tempo GPU pagato a ogni partenza.
+
+**Contratto dei job audio (versione 1).** Ingresso `{"task", "contract": 1, ...}`; errore `{"error": str}`.
+
+| task | ingresso | uscita |
+|---|---|---|
+| `voice_design` | `description`, `language`, `ref_text`, `seed` | `audio: {format, b64}`, `info` |
+| `tts` | `language`, `seed`, `ref: {b64, text}`, `lines: [{id, text}]` | `clips: {id: {format, b64}}`, `info` |
+| `music` | `caption`, `duration_s`, `seed`, `steps` | `audio: {format, b64}`, `info` |
+
+Audio di ritorno compresso (voce FLAC, musica OGG); l'uscita codificata di un job resta sotto 8 MB,
+altrimenti il worker risponde con errore e il client divide il lavoro. `info` riporta modello, revisione,
+secondi di calcolo e versione del contratto.
+
+**Regole di spesa.**
+* La voce di riferimento si genera una volta, torna sul Mac e viaggia con ogni job `tts`.
+* Le battute mancanti partono in un solo job per run (diviso solo per il limite di 8 MB); la cache resta
+  per singola battuta, sotto `workdir/cache/audio/`, indicizzata per contenuto (testo, voce, lingua, seme,
+  modello): cambiare una battuta ripaga solo quella.
+* Ogni job audio segue le regole di T1: ID remoto su disco prima dell'attesa, ri-aggancio, saldo per ID
+  remoto, costo parziale registrato anche in caso di errore, un solo tentativo per approvazione.
+* Nessun ripiego silenzioso: se il brief chiede la voce o la musica a pagamento e la spesa non è
+  approvata, il run si ferma con errore esplicito invece di usare un motore locale.
+* La stima non chiama mai un fornitore a pagamento: usa le clip in cache o una durata stimata dal numero
+  di parole, ed è divisa in voce, musica e render. La stima audio è marcata "non calibrata" finché non
+  c'è un provino reale.
+* Tetto per run: l'importo approvato entra nel motore; nessuna prenotazione può portare la spesa del run
+  oltre quel tetto. Dopo la voce reale il numero di frame è noto: se il render non rientra più nel tetto
+  il run si ferma prima del render e la voce pagata resta in cache.
+* Il ponte chiede l'approvazione per qualunque componente a pagamento, non solo per il render. Protocollo
+  1.1.0 (aggiunta compatibile: stima con le tre voci).
+
+**Fatti verificati sulla documentazione RunPod (2026-12-09).** Carico massimo di `/run` 10 MB. Risultato
+di un job `/run` conservato 30 minuti dopo il completamento, durata fissa; `/status` di un job scaduto
+risponde 404. Durata massima predefinita di un job via REST 5 minuti (il deploy la imposta a 60).
+Il tempo di attesa dopo l'ultimo job (5 s nel nostro deploy) è fatturato; `delayTime` include l'avvio a
+freddo. Limite di dimensione dell'uscita via `/status`: non documentato, da qui il tetto prudente di 8 MB.
 
 ## 13. App macOS – decisioni
 
@@ -186,9 +232,10 @@ Ordine: T1 e T2 in parallelo (file distinti) → T3 → T4 → T5 → T6 → T7 
 
 Limiti noti da chiudere nei task successivi:
 * Il ponte non annulla un job RunPod già inviato (T5, ora possibile con l'ID persistito da T1).
-* Il controllo di approvazione del ponte copre solo il render: va esteso a voce e musica (T3).
-* Da verificare sulla documentazione RunPod: risposta di `/status` per job scaduti e durata di
-  conservazione dei risultati; se un risultato scade prima del ri-aggancio il blocco è ripagato (T3).
+* Il controllo di approvazione del ponte copre solo il render: va esteso a voce e musica (T3a).
+* RunPod conserva il risultato di un job 30 minuti dopo il completamento: se il processo locale muore
+  e riparte più tardi, quel blocco va ripagato. Mitigazione possibile in seguito: uscita su storage
+  esterno (servizio in più, serve l'ok di Andrea).
 * `tests/test_worker_paths.py` fallisce se il percorso del repo contiene spazi (difetto del test).
 
 Domande aperte: posizione del file di riferimento `voce-italiana/saturno-voce-qwen.mp3` (non è in
