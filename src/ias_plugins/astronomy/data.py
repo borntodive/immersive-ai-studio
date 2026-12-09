@@ -111,10 +111,10 @@ TEXTURES = {
         notes="Cassini ISS global map of Mimas (PIA14926), equidistant projection", max_width=4096,
         sha256=_PINNED.get("mimas_pia14926.jpg", ""), mirror_path=str(_ASSETS / "mimas_pia14926.jpg"))}},
     "enceladus": {"globe": {"2k": ExternalAsset(
-        id="enceladus-globe", url=f"{_PJ}/pia14/pia14937/PIA14937.jpg", license=_JPL_POLICY, credit=_CASSINI_CREDIT,
+        id="enceladus-globe", url="https://assets.science.nasa.gov/content/dam/science/psd/solar/2023/09/i/IMG004782-2.jpg", license=_JPL_POLICY, credit=_CASSINI_CREDIT,
         source_url="https://science.nasa.gov/resource/map-of-enceladus-december-2011-unannotated",
         notes="Cassini ISS global map of Enceladus (PIA14937), equidistant projection", max_width=4096,
-        sha256=_PINNED.get("enceladus_pia14937.jpg", ""), mirror_path=str(_ASSETS / "enceladus_pia14937.jpg"))}},
+        sha256=_PINNED.get("enceladus_pia14937_unannotated.jpg", ""), mirror_path=str(_ASSETS / "enceladus_pia14937_unannotated.jpg"))}},
 }
 
 # Background sky: the whole celestial sphere (stars + Milky Way) as an equirect map.
