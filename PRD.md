@@ -161,11 +161,11 @@ worker (~40 min, gratis) prima di un job a pagamento.
 | # | Task | Stato | Rebuild worker |
 |---|---|---|---|
 | T0 | PRD unico in radice + ADR-0008 | completato | no |
-| T1 | Sicurezza dei job pagati: ID job RunPod persistito per blocco, ri-aggancio, blocchi già su disco saltati, nessun ritentativo automatico a pagamento, costo parziale registrato, output versionati | da fare | sì |
-| T2 | Ponte `ias serve` + schema e test del contratto | da fare | no |
+| T1 | Sicurezza dei job pagati: ID job RunPod persistito per blocco, ri-aggancio, blocchi già su disco saltati, nessun ritentativo automatico a pagamento, costo parziale registrato, output versionati | completato (PR #26, da unire) | sì |
+| T2 | Ponte `ias serve` + schema e test del contratto | completato (PR #25, da unire) | no |
 | T3 | Voce (Qwen3-TTS) e musica (ACE-Step) su RunPod: handler nel worker, provider remoti con stima/approvazione, cache | da fare | sì |
 | T4 | App SwiftUI: Progetti ed Editor brief con validazione via ponte | da fare | no |
-| T5 | Render dall'app: preview, draft locale Metal con progresso per frame e annullamento, player, report QA | da fare | sì |
+| T5 | Render dall'app: preview, draft locale Metal con progresso per frame e annullamento (callback di fase e di frame nella pipeline, annullamento del job RunPod remoto), `archive_exports` collegato a CLI e ponte, player, report QA | da fare | sì |
 | T6 | RunPod nell'app: Keychain, stima calibrata, "Approva e spendi", spesa reale, freschezza immagine | da fare | no |
 | T7 | Provini voce/musica e rigenerazione della singola battuta | da fare | no |
 | T8 | VR e fulldome: anteprima navigabile; titoli di coda con crediti | da fare | da valutare |
@@ -180,7 +180,16 @@ Ordine: T1 e T2 in parallelo (file distinti) → T3 → T4 → T5 → T6 → T7 
 | 2026-12-09 | PRD unico in radice (`PRD.md`); `docs/PRD.md` spostato qui. |
 | 2026-12-09 | RunPod predefinito per draft, cinematic, voce e musica; render draft locale (Cycles Metal) resta come opzione gratuita. Nessun modello audio in locale. |
 | 2026-12-09 | Il `run_id` resta deterministico (evita di ripagare); il versionamento avviene sugli output esportati. |
+| 2026-12-09 | T1: la spesa si salda per ID del job remoto (tabella `billed_jobs`), nella stessa transazione del ledger: ogni job RunPod è contato una volta sola tra errori e riprese. Un job a pagamento ha un solo tentativo per approvazione. Un job remoto fallito che riporta tempo è registrato a quel costo; uno in timeout a 0 EUR. |
+| 2026-12-09 | T2: protocollo `ias serve` 1.0.0; ogni run in un processo figlio; run a pagamento rifiutati senza `approval.approved_total_eur` (tolleranza 1 % + 0,01 EUR sulla stima ricalcolata). USD RunPod contati 1:1 come EUR. |
 | 2026-12-09 | Misura su M1 Pro: draft 960×540 con mappe reali ≈ 6,5 s/frame su Cycles Metal (Blender 5.3.0). |
+
+Limiti noti da chiudere nei task successivi:
+* Il ponte non annulla un job RunPod già inviato (T5, ora possibile con l'ID persistito da T1).
+* Il controllo di approvazione del ponte copre solo il render: va esteso a voce e musica (T3).
+* Da verificare sulla documentazione RunPod: risposta di `/status` per job scaduti e durata di
+  conservazione dei risultati; se un risultato scade prima del ri-aggancio il blocco è ripagato (T3).
+* `tests/test_worker_paths.py` fallisce se il percorso del repo contiene spazi (difetto del test).
 
 Domande aperte: posizione del file di riferimento `voce-italiana/saturno-voce-qwen.mp3` (non è in
 `main`); costo reale di voce e musica su RunPod (da misurare al primo provino, T3).
