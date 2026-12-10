@@ -146,7 +146,7 @@ private struct OptionsSection: View {
 
     private var formats: [String] {
         var list = ["flat_2d"]
-        for f in briefDeliveries where !list.contains(f) && f != "interactive" { list.append(f) }
+        for f in briefDeliveries where !list.contains(f) { list.append(f) }
         return list
     }
 

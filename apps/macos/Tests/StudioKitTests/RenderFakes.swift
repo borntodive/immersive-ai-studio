@@ -1,5 +1,6 @@
 import Foundation
 import IASBridge
+import Observation
 @testable import StudioKit
 
 /// A scripted run service: answers are set by the test; events are pushed with `emit`.
@@ -161,13 +162,13 @@ struct RenderHarness {
     }
 }
 
-/// Awaits a condition driven by events delivered on the main actor, yielding between checks.
-/// Bounded by a watchdog count, not by wall-clock sleeps.
+/// Waits until `condition` holds, re-checking on every change of the observed state it reads
+/// (no sleeping, no polling). Callers bound it with the test's `.timeLimit`.
 @MainActor
-func eventually(_ condition: @MainActor () -> Bool, spins: Int = 10_000) async -> Bool {
-    for _ in 0..<spins {
-        if condition() { return true }
-        await Task.yield()
+func waitUntil(_ condition: @escaping @MainActor () -> Bool) async {
+    while !condition() {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            withObservationTracking { _ = condition() } onChange: { continuation.resume() }
+        }
     }
-    return condition()
 }

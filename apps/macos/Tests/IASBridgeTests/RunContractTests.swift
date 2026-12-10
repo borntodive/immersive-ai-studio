@@ -115,4 +115,28 @@ private func collect(_ iterator: inout AsyncStream<BridgeEvent>.AsyncIterator, r
         await #expect(throws: BridgeError.self) { try await client.cancelRun("no-such-run") }
         await client.shutdown()
     }
+
+    /// What quitting the app does with an active run: the client shuts the server down, the server
+    /// cancels the run, and neither the server nor the run process survives.
+    @Test(.timeLimit(.minutes(5))) func shutdownDuringARunLeavesNoProcess() async throws {
+        let (client, folder) = try runEngine()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let hello = try await client.start()
+        let started = try await client.startRun(tinyPreview)
+        let runPID = try #require(started.pid)
+        await client.shutdown()
+        #expect(processIsGone(Int32(hello.pid)))
+        #expect(processIsGoneOrZombie(Int32(runPID)), "the run process must not outlive the server")
+    }
+}
+
+/// True when the process no longer runs: gone, or a zombie waiting to be reaped by launchd (the run
+/// process is the server's child, so after the server exits launchd reaps it asynchronously).
+func processIsGoneOrZombie(_ pid: Int32) -> Bool {
+    if processIsGone(pid) { return true }
+    var info = kinfo_proc()
+    var size = MemoryLayout<kinfo_proc>.stride
+    var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+    guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { return true }
+    return info.kp_proc.p_stat == SZOMB
 }

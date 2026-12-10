@@ -35,22 +35,26 @@ private let brief = BriefReadiness(url: URL(fileURLWithPath: "/briefs/saturn.yam
         #expect(seen.isEmpty)
     }
 
-    @Test func endOfStreamNotifiesObservers() async {
+    @Test(.timeLimit(.minutes(1))) func endOfStreamNotifiesObservers() async {
         let hub = RunEventHub()
         let (stream, continuation) = AsyncStream.makeStream(of: BridgeEvent.self)
         hub.attach(stream)
-        var seen: [RunEventHub.Delivery] = []
-        hub.observe("a") { seen.append($0) }
+        let (deliveries, sink) = AsyncStream.makeStream(of: RunEventHub.Delivery.self)
+        hub.observe("a") { sink.yield($0) }
         continuation.yield(BridgeEvent(name: "run.job", data: Wire.job("a", "j", done: 2, total: 3)))
         continuation.finish()
-        #expect(await eventually { seen.last == .engineEnded })
+        var seen: [RunEventHub.Delivery] = []
+        for await delivery in deliveries {
+            seen.append(delivery)
+            if delivery == .engineEnded { break }
+        }
         #expect(seen.count == 2)
         #expect(hub.ended)
     }
 }
 
 @MainActor
-@Suite struct RenderSessionTests {
+@Suite(.timeLimit(.minutes(1))) struct RenderSessionTests {
     @Test func presetsAndOptionsAlwaysLocalWithExplicitDeliveries() {
         var s = RenderSettings()
         #expect(s.deliveries == ["flat_2d"])
@@ -117,27 +121,27 @@ private let brief = BriefReadiness(url: URL(fileURLWithPath: "/briefs/saturn.yam
         #expect(sent.archive == false)  // no run.archive capability
         #expect(sent.deliveries == ["flat_2d"])
         #expect(!session.logAvailable)  // 1.1.0: no log path
-        #expect(await eventually { session.stages.count == 1 })
+        await waitUntil { session.stages.count == 1 }
         #expect(session.overallFraction == nil)  // no render job yet
 
         // A repeated stage name updates in place.
         h.engine.emit("run.stage", Wire.stage("saturn-1", "tts:1", "computed"))
         h.engine.emit("run.stage", Wire.stage("saturn-1", "mix", "cached"))
         h.engine.emit("run.job", Wire.job("saturn-1", "j1", done: 10, total: 50, latestFrame: "/f/0010.png"))
-        #expect(await eventually { session.jobs.count == 1 })
+        await waitUntil { session.jobs.count == 1 }
         #expect(session.stages.map(\.name) == ["tts:1", "mix"])
         #expect(session.stages[1].status == .cached)
         #expect(session.latestFrame == nil)  // capability not announced: ignored
         h.clock.advance(10)
         h.engine.emit("run.job", Wire.job("saturn-1", "j1", done: 30, total: 50))
         h.engine.emit("run.job", Wire.job("saturn-1", "j2", done: 0, total: 50, status: "queued"))
-        #expect(await eventually { session.jobs.count == 2 })
+        await waitUntil { session.jobs.count == 2 }
         #expect(session.overallFraction == 0.3)
         // 20 frames in 10 s → 2 frames/s; 70 frames left → 35 s.
         #expect(session.eta == 35)
 
         h.engine.emit("run.finished", Wire.finished("saturn-1", "passed"))
-        #expect(await eventually { session.output.summary != nil })
+        await waitUntil { session.output.summary != nil }
         #expect(session.phase == .finished(.passed))
         #expect(center.activeRun == nil)
         #expect(!h.awake.isAwake)
@@ -175,12 +179,12 @@ private let brief = BriefReadiness(url: URL(fileURLWithPath: "/briefs/saturn.yam
         #expect(session.logText == "INFO line one\nINFO line two\n")
         h.engine.emit("run.stage", Wire.stage("saturn-1", "render", "started"))
         h.engine.emit("run.job", Wire.job("saturn-1", "j1", done: 1, total: 2, latestFrame: "/f/0001.png"))
-        #expect(await eventually { session.latestFrame != nil })
+        await waitUntil { session.latestFrame != nil }
         #expect(session.stages.first?.status == .started)
         #expect(session.latestFrame?.path == "/f/0001.png")
         h.engine.emit("run.stage", Wire.stage("saturn-1", "render", "computed"))
         h.engine.emit("run.finished", Wire.finished("saturn-1", "passed", archive: "/exports/saturn-2026"))
-        #expect(await eventually { !session.output.versions.isEmpty })
+        await waitUntil { !session.output.versions.isEmpty }
         #expect(session.stages.count == 1 && session.stages[0].status == .computed)
         #expect(session.archivePath == "/exports/saturn-2026")
         #expect(session.output.versions.map(\.path) == ["/a/2", "/a/1"])
@@ -244,7 +248,7 @@ private let brief = BriefReadiness(url: URL(fileURLWithPath: "/briefs/saturn.yam
         #expect(session.phase == .cancelling)
         #expect(await h.engine.cancelled == ["saturn-1"])
         h.engine.emit("run.finished", Wire.finished("saturn-1", "cancelled", message: "cancelled by the client"))
-        #expect(await eventually { session.phase == .finished(.cancelled) })
+        await waitUntil { session.phase == .finished(.cancelled) }
         #expect(session.finishedMessage == "cancelled by the client")
         #expect(!h.awake.isAwake)
         #expect(center.activeRun == nil)
@@ -258,14 +262,14 @@ private let brief = BriefReadiness(url: URL(fileURLWithPath: "/briefs/saturn.yam
         let issue: JSONValue = .object(["severity": .string("error"), "code": .string("qa.black"),
                                         "message": .string("black frames"), "subject": .string("sc01")])
         h.engine.emit("run.finished", Wire.finished("saturn-1", "failed", issues: [issue]))
-        #expect(await eventually { session.phase == .finished(.failed) })
+        await waitUntil { session.phase == .finished(.failed) }
         #expect(session.issues == [QAIssue(severity: "error", code: "qa.black", message: "black frames",
                                            subject: "sc01")])
         #expect(await h.engine.calls == ["estimate", "run.start"])  // no outputs for a failed run
 
         await session.start(brief)
         h.engine.emit("run.finished", Wire.finished("saturn-1", "blocked", message: "budget"))
-        #expect(await eventually { session.phase == .finished(.blocked) })
+        await waitUntil { session.phase == .finished(.blocked) }
         #expect(session.finishedMessage == "budget")
         #expect(session.issues.isEmpty)  // reset at each start
     }
@@ -276,7 +280,7 @@ private let brief = BriefReadiness(url: URL(fileURLWithPath: "/briefs/saturn.yam
         let session = center.session(for: UUID())
         await session.start(brief)
         h.engine.endEvents()
-        #expect(await eventually { session.phase == .failed(.engineEnded) })
+        await waitUntil { session.phase == .failed(.engineEnded) }
         #expect(!h.awake.isAwake)
         #expect(center.activeRun == nil)
     }

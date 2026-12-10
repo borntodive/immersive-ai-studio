@@ -102,12 +102,3 @@ import Testing
     }
 }
 
-/// Waits until `condition` holds, re-checking on every change of the observed state (no sleeping).
-@MainActor
-func waitUntil(_ condition: @escaping @MainActor () -> Bool) async {
-    while !condition() {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            withObservationTracking { _ = condition() } onChange: { continuation.resume() }
-        }
-    }
-}
