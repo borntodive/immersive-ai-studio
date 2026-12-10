@@ -139,7 +139,7 @@ public struct BriefReadiness: Sendable, Equatable {
 /// Why "Approva e spendi" is disabled. Every reason is shown to the user.
 public enum ApprovalBlocker: Sendable, Equatable, Hashable {
     case engineNotReady
-    /// The engine is older than 1.3.0 (`run.audio` missing): paid runs are off and it has no key.
+    /// The engine is older than 1.3.0 (`run.audio` or `ledger.owner` missing): paid runs are off.
     case engineTooOld
     /// RunPod render chosen but the engine has no render endpoint or key (`render.runpod`).
     case renderNotConfigured
@@ -458,12 +458,14 @@ public final class RenderSession {
     /// and the endpoint).
     public var runpodRenderAvailable: Bool {
         let caps = center.access.capabilities()
-        return caps.contains(BridgeCapability.runAudio) && caps.contains(BridgeCapability.renderRunPod)
+        return caps.contains(BridgeCapability.runAudio) && caps.contains(BridgeCapability.ledgerOwner)
+            && caps.contains(BridgeCapability.renderRunPod)
     }
 
     public var runpodAudioAvailable: Bool {
         let caps = center.access.capabilities()
-        return caps.contains(BridgeCapability.runAudio) && caps.contains(BridgeCapability.audioRunPod)
+        return caps.contains(BridgeCapability.runAudio) && caps.contains(BridgeCapability.ledgerOwner)
+            && caps.contains(BridgeCapability.audioRunPod)
     }
 
     /// Every reason "Approva e spendi" is disabled (empty = enabled).
@@ -472,7 +474,8 @@ public final class RenderSession {
         let caps = center.access.capabilities()
         if center.access.service() == nil { out.append(.engineNotReady) }
         if !settings.choosesPaid { out.append(.nothingPaid) }
-        if !caps.contains(BridgeCapability.runAudio) {
+        // `ledger.owner`: a remote cancel must never touch another run's paid jobs (PRD T5 note).
+        if !caps.contains(BridgeCapability.runAudio) || !caps.contains(BridgeCapability.ledgerOwner) {
             out.append(.engineTooOld)
         } else {
             if settings.gpu == .runpod, !caps.contains(BridgeCapability.renderRunPod) { out.append(.renderNotConfigured) }

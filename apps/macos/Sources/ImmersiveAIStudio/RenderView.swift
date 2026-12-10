@@ -77,7 +77,7 @@ struct RenderView: View {
         } message: {
             Text(session.isPaidRun ? L("render.cancel.confirm.paidMessage") : L("render.cancel.confirm.message"))
         }
-        .sheet(isPresented: $showApproval, onDismiss: { session.discardQuote() }) {
+        .sheet(isPresented: $showApproval) {
             ApprovalSheet(model: model, project: project, session: session)
         }
     }

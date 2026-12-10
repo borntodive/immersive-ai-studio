@@ -94,7 +94,6 @@ public struct KeychainSecretStore: SecretStore, CustomStringConvertible {
         guard update == errSecItemNotFound else { throw SecretStoreError.keychain(status: update) }
         var add = query
         add[kSecValueData as String] = data
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlocked
         let status = SecItemAdd(add as CFDictionary, nil)
         guard status == errSecSuccess else { throw SecretStoreError.keychain(status: status) }
     }

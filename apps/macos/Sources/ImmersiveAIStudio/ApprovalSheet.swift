@@ -27,7 +27,10 @@ struct ApprovalSheet: View {
                 }
                 .disabled(session.isQuoting || brief == nil)
                 Spacer()
-                Button(L("approval.cancel"), role: .cancel) { dismiss() }
+                Button(L("approval.cancel"), role: .cancel) {
+                    session.discardQuote()
+                    dismiss()
+                }
                     .keyboardShortcut(.cancelAction)
                 Button {
                     guard let brief else { return }

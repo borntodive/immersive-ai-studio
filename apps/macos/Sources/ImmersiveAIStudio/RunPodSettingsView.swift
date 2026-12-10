@@ -23,6 +23,12 @@ struct RunPodSettingsSection: View {
                     Label(L("settings.runpod.key.notSet"), systemImage: "key").foregroundStyle(.secondary)
                 }
             }
+            // Modifiers on one concrete row, not on the Section (which may apply them per row).
+            .onAppear { draft = RunPodDraft(engine.settings.runpod) }
+            .onChange(of: engine.settings.runpod) { _, new in draft = RunPodDraft(new) }
+            .confirmationDialog(L("settings.runpod.key.removeConfirm"), isPresented: $confirmRemove) {
+                Button(L("settings.runpod.key.remove"), role: .destructive) { Task { await model.removeRunPodKey() } }
+            }
             HStack {
                 SecureField(engine.keyIsSet ? L("settings.runpod.key.replacePrompt") : L("settings.runpod.key.prompt"),
                             text: $newKey)
@@ -60,11 +66,6 @@ struct RunPodSettingsSection: View {
             if locked {
                 Text(L("settings.runActive")).font(.caption).foregroundStyle(.secondary)
             }
-        }
-        .onAppear { draft = RunPodDraft(engine.settings.runpod) }
-        .onChange(of: engine.settings.runpod) { _, new in draft = RunPodDraft(new) }
-        .confirmationDialog(L("settings.runpod.key.removeConfirm"), isPresented: $confirmRemove) {
-            Button(L("settings.runpod.key.remove"), role: .destructive) { Task { await model.removeRunPodKey() } }
         }
 
         RunPodStatusSection(model: model)
@@ -146,8 +147,8 @@ private struct RunPodStatusSection: View {
             }
             Button(L("settings.runpod.status.check")) { Task { await model.engine.refreshRunPodStatus() } }
                 .disabled(model.engine.renderService == nil || model.engine.runpodStatus == .loading)
+                .task { await model.engine.refreshRunPodStatus() }  // once, when the panel opens
         }
-        .task { await model.engine.refreshRunPodStatus() }  // once, when the panel opens
     }
 
     private struct EndpointRows: View {

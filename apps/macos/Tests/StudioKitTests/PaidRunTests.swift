@@ -12,7 +12,7 @@ final class PaidKnobs {
     var digest: String? = "digest-1"
     var tools = ToolReport(ffmpeg: URL(fileURLWithPath: "/bin/ffmpeg"), ffprobe: URL(fileURLWithPath: "/bin/ffprobe"))
 
-    static let full: Set<String> = [BridgeCapability.runAudio, BridgeCapability.renderRunPod,
+    static let full: Set<String> = [BridgeCapability.runAudio, BridgeCapability.ledgerOwner, BridgeCapability.renderRunPod,
                                     BridgeCapability.audioRunPod, BridgeCapability.spendRunPodBilling,
                                     BridgeCapability.runpodStatus, BridgeCapability.runLog]
 }
@@ -263,6 +263,9 @@ struct PaidHarness {
         // Engine 1.2.0: no run.audio.
         var h = PaidHarness()
         #expect(await blockers(h, prepare: { _, k in k.capabilities = [BridgeCapability.runLog] }).contains(.engineTooOld))
+        h = PaidHarness()
+        #expect(await blockers(h, prepare: { _, k in k.capabilities.remove(BridgeCapability.ledgerOwner) })
+            .contains(.engineTooOld))
         h = PaidHarness()
         #expect(await blockers(h, prepare: { _, k in k.capabilities.remove(BridgeCapability.renderRunPod) })
             .contains(.renderNotConfigured))

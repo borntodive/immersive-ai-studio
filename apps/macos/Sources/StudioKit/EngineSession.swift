@@ -347,6 +347,7 @@ public final class EngineSession {
 
     /// Reads `runpod.status` (user action or opening the panel only: never polled).
     public func refreshRunPodStatus() async {
+        guard runpodStatus != .loading else { return }
         guard let service = renderService else {
             runpodStatus = .idle
             return

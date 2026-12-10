@@ -94,7 +94,7 @@ Ogni progetto ha tre sezioni: **Brief**, **Render**, **Output**.
   `gpu: local`, `audio: local` e mai `approval`, anche con la chiave configurata.
 * **Approva e spendi**: il foglio mostra secondi GPU ed EUR di voce, musica e render, totale, già speso
   per questo run, avviso "stima non calibrata", spesa del mese (registro + fatturazione RunPod) e
-  residuo da `spend.month`. Il pulsante è attivo solo se: motore 1.3.0 con `render.runpod` /
+  residuo da `spend.month`. Il pulsante è attivo solo se: motore 1.3.0 (`run.audio` e `ledger.owner`) con `render.runpod` /
   `audio.runpod` per le scelte fatte, `within_caps`, `runpod_status == ok`, totale entro il residuo,
   brief salvato e validato, per la cinematografica `approval: approved` nel brief (che l'app non
   scrive mai: si imposta nell'editor). Altrimenti mostra ogni motivo. La stima è legata ai byte del
