@@ -277,7 +277,7 @@ Limiti noti da chiudere nei task successivi:
 * App: il bundle delle risorse SwiftPM sta nella radice del `.app` (lì lo cerca `Bundle.module`): impedisce
   la firma del codice, da sistemare in T9.
 * App: non ancora provati a schermo "Nuovo brief", "Aggiungi brief…" (pannello di sistema), Impostazioni,
-  salvataggio con ⌘S e avviso di conflitto su disco; la logica è coperta dai test.
+  avviso di conflitto su disco; la logica è coperta dai test.
 * `tests/test_worker_paths.py` fallisce se il percorso del repo contiene spazi (difetto del test).
 
 Costi del deploy audio (verificati sulla documentazione il 2026-12-09): archiviazione e traffico delle
