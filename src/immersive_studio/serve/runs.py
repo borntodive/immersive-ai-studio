@@ -196,7 +196,7 @@ class RunManager:
                  remote_http=None, remote_prices: dict[str, float] | None = None,
                  remote_budget_s: float = REMOTE_CANCEL_BUDGET_S, settle_grace_s: float = SETTLE_GRACE_S,
                  remote_job_worst_s: float | None = None):
-        self.emit = emit
+        self._sink = emit
         self.poll_s = poll_s
         self.kill_grace_s = kill_grace_s
         self.remote_budget_s = remote_budget_s
@@ -206,6 +206,17 @@ class RunManager:
         self.remote_prices = remote_prices
         self.runs: dict[str, RunHandle] = {}
         self._lock = threading.Lock()
+
+    def emit(self, name: str, data: dict[str, Any]) -> None:
+        """Events are best effort: a sink that fails (the app went away, a broken pipe) never stops the
+        supervision of a run, its remote cancel or its settlement."""
+        try:
+            self._sink(name, data)
+        except Exception as exc:
+            try:
+                log.warning("event %s not delivered: %s: %s", name, type(exc).__name__, exc)
+            except Exception:
+                pass
 
     # ------------------------------------------------------------------ queries
     def get(self, run_id: str) -> RunHandle | None:

@@ -110,10 +110,20 @@ Senza `audio` vale la regola 1.2.0: RunPod ogni volta che chiave ed endpoint aud
 `audio` non entra nell'impronta: il `run_id` dipende solo da `allow_paid`, quindi un run gratuito e
 uno a pagamento hanno `run_id` diversi come prima. La cache delle fasi resta corretta perché ogni
 fase `tts:*` e `music` ha nella chiave il motore usato (`engine`): cambiare destinazione ricalcola
-voce e musica. Limite noto: con lo stesso `run_id` (render a pagamento in entrambi i run) i file delle
-clip stanno nello stesso percorso del run; dopo un run con audio RunPod, un run con `audio: "local"`
-trova la sua fase in cache ma il file contiene ormai la clip pagata (nessuna spesa in più, ma la voce
-non è quella locale).
+voce e musica. Con lo stesso `run_id` (render a pagamento in entrambi i run) si può passare da un
+motore all'altro e tornare indietro:
+- ogni motore scrive in una cartella sua (`audio/voice-<motore>/`, `audio/music-<motore>/`), quindi
+  un motore non sovrascrive mai le clip dell'altro;
+- le fasi `tts:*`, `music` e `mix` registrano l'impronta (sha256) dei file prodotti e si riusano solo
+  se il file contiene ancora quei byte, altrimenti si rifanno;
+- il mix ha nella chiave il contenuto di ogni clip: la voce appena pagata finisce sempre nel master,
+  nel video consegnato e nel manifest;
+- tornando a RunPod le clip già pagate vengono dalla cache audio: nessun job, costo 0.
+
+Se le due voci hanno durate diverse cambia la sceneggiatura, quindi anche il render: passare da un
+motore all'altro può far rifare (e pagare) il render, come mostra la stima. Le fasi registrate prima
+della 1.3.0 restano valide (`tts:*` e `music`, senza impronta, finché il file esiste); il `mix` di
+ogni run esistente viene rifatto una volta (gratis, locale).
 
 **Rifiuto anticipato (1.3.0, `run.blocked.early`).** Un `run.start` che spenderebbe viene rifiutato
 prima di stimare, prenotare o avviare qualunque cosa, in quest'ordine:
@@ -260,6 +270,9 @@ store. Un job il cui annullamento al caso peggiore non sta più nella scadenza n
 scrittura del registro: se il processo muore in mezzo, il job resta `submitted` su disco ma è già
 contato per ID remoto, e il riaggancio non lo conta una seconda volta. Mai un job saldato a metà.
 Prima della 1.3.0 l'attesa era fissa a 15 s per run.
+La chiusura funziona anche quando l'app è già uscita (stdin a EOF, stdout e stderr senza lettore):
+ogni scrittura di eventi o di log che fallisce (EPIPE) viene ignorata, e annullamento remoto, saldo e
+scrittura del registro vanno avanti lo stesso (test con un server orfano vero).
 
 **Annullamento remoto** (`run.cancel.remote`): solo per un run a pagamento e solo con
 `RUNPOD_API_KEY`; senza chiave il comportamento è quello della 1.1.0 (job remoti non toccati,

@@ -410,6 +410,197 @@ def test_close_deadline_leaves_the_rest_submitted_and_unsettled(tmp_path, monkey
     assert [b["id"] for b in store.billed("run1")] == ["aud/j1"]
 
 
+# The real server process (Channel.protect_stdio on its real stdio), a paid run with two submitted audio
+# jobs and a chatty child whose output goes through the log tee. RunPod is a slow fake transport,
+# injected through the RunManager constructor parameter: nothing reaches the network.
+ORPHAN_DRIVER = textwrap.dedent('''
+    import json, os, subprocess, sys, threading, time
+    from pathlib import Path
+    from immersive_studio.cloud.runpod_jobs import JobLedger
+    from immersive_studio.core.costs import CostGuard
+    from immersive_studio.core.store import Store
+    from immersive_studio.serve import runs as runs_mod
+    from immersive_studio.serve.channel import Channel
+    from immersive_studio.serve.runs import RunHandle
+    from immersive_studio.serve.server import Server
+
+    wd, out = Path(sys.argv[1]), Path(sys.argv[2])
+    calls = []
+
+    def slow_runpod(method, url, headers, body):
+        assert headers["authorization"] == "Bearer fake-key-not-real"
+        time.sleep(0.5)
+        calls.append(url)
+        if "/cancel/" in url:
+            return {"id": url.rsplit("/", 1)[-1], "status": "CANCELLED"}
+        return {"status": "CANCELLED", "executionTime": 2000, "delayTime": 500}
+
+    store = Store(wd / "studio.db")
+    store.create_run("run1", "prod", {"quality": "draft", "gpu": "runpod"})
+    guard = CostGuard(store)
+    guard.policy.allow_paid = True
+    guard.authorize(run_id="run1", production_id="prod", production_budget=10, provider="runpod.qwen3_tts",
+                    capability="tts", estimate_eur=1.0, paid=True)
+    aud = JobLedger(wd / "cache" / "audio")
+    for k in ("1", "2"):
+        aud.chunks[f"tts-{k}"] = {"task": "tts", "status": "pending", "outputs": {}, "meta": {}, "jobs": [
+            {"id": f"j{k}", "endpoint": "aud", "status": "submitted", "billed_ms": None, "cost_eur": None,
+             "run_id": "run1", "owner": "run1"}]}
+    aud.save()
+
+    channel = Channel.protect_stdio()
+    write_errors, sends = [], []
+    real = channel._writer
+
+    class Recording:  # the real pipe writer, recording what the dead pipe raised
+        def write(self, data):
+            try:
+                return real.write(data)
+            except Exception as exc:
+                write_errors.append(type(exc).__name__)
+                raise
+
+        def flush(self):
+            try:
+                return real.flush()
+            except Exception as exc:
+                write_errors.append(type(exc).__name__)
+                raise
+
+        def close(self):
+            return real.close()
+    channel._writer = Recording()
+    real_send = channel.send
+
+    def send(obj):
+        ok = real_send(obj)
+        sends.append([obj.get("event") or obj.get("id"), ok])
+        return ok
+    channel.send = send
+    server = Server(channel, wd)
+    server.runs.remote_http = slow_runpod
+    server.runs.remote_prices = {"render": 0.001, "audio": 0.001}
+    server.runs.kill_grace_s = 1.0
+    child = subprocess.Popen(["sh", "-c", "while :; do echo chatty child output line; sleep 0.02; done"],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    h = RunHandle(run_id="run1", workdir=wd, proc=child, spawned=time.time(), result_path=wd / "r.json",
+                  paid=True, cache_keys=set())
+    h.tee = threading.Thread(target=runs_mod._tee, args=(child.stdout, wd / "run1.log", []), daemon=True)
+    h.tee.start()
+    server.runs.runs["run1"] = h
+    h.monitor = threading.Thread(target=server.runs._monitor, args=(h,), daemon=True)
+    h.monitor.start()
+
+    def on_exit(rc, error=None):
+        try:
+            os.write(2, b"probe\\n")
+            stderr_broken = False
+        except OSError:
+            stderr_broken = True
+        out.write_text(json.dumps({"rc": rc, "error": error, "write_errors": write_errors, "sends": sends,
+                                   "stderr_broken": stderr_broken, "calls": calls, "finished": h.finished,
+                                   "tee_alive": h.tee.is_alive()}))
+
+    (wd / "ready").write_text(str(os.getpid()))
+    try:
+        rc = server.serve_forever()
+    except BaseException as exc:
+        on_exit(None, f"{type(exc).__name__}: {exc}")
+        raise
+    on_exit(rc)
+''')
+
+ORPHAN_LAUNCHER = textwrap.dedent('''
+    import os, subprocess, sys, time
+    from pathlib import Path
+    driver, wd, out = sys.argv[1:4]
+    p = subprocess.Popen([sys.executable, driver, wd, out], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, start_new_session=True)
+    Path(wd, "pid").write_text(str(p.pid))
+    for _ in range(600):
+        if Path(wd, "ready").exists():
+            break
+        time.sleep(0.05)
+    time.sleep(0.5)  # the run is active and its log tee is streaming to the server's stderr
+    os._exit(0)  # the app goes away: stdin at EOF, stdout/stderr read ends closed, nobody waits
+''')
+
+
+def test_orphaned_server_still_cancels_and_settles_paid_jobs(tmp_path):
+    wd = tmp_path / "wd"
+    wd.mkdir()
+    out = tmp_path / "out.json"
+    (tmp_path / "driver.py").write_text(ORPHAN_DRIVER)
+    (tmp_path / "launcher.py").write_text(ORPHAN_LAUNCHER)
+    env = {**__import__("os").environ, **DEAD_PROXY, "RUNPOD_API_KEY": "fake-key-not-real"}
+    pid = None
+    try:
+        launcher = subprocess.run([sys.executable, str(tmp_path / "launcher.py"), str(tmp_path / "driver.py"),
+                                   str(wd), str(out)], env=env, timeout=60)
+        assert launcher.returncode == 0
+        pid = int((wd / "pid").read_text())
+        for _ in range(600):  # the server, now an orphan, works on its own
+            if out.exists():
+                break
+            time.sleep(0.1)
+        rep = json.loads(out.read_text())
+    finally:
+        if pid is not None:
+            try:
+                __import__("os").kill(pid, 9)
+            except ProcessLookupError:
+                pass
+    assert rep["error"] is None and rep["rc"] == 0
+    # the writes really failed: the app's pipes had no reader any more (EPIPE), and the run went on
+    assert "BrokenPipeError" in rep["write_errors"] and rep["stderr_broken"]
+    assert ["run.finished", False] in rep["sends"]  # the terminal event could not be delivered either
+    assert rep["finished"]["outcome"] == "cancelled"
+    assert sorted(c["remote_id"] for c in rep["finished"]["remote"]["cancelled"]) == ["aud/j1", "aud/j2"]
+    assert rep["finished"]["remote"]["not_cancelled"] == []
+    assert sum("/cancel/" in u for u in rep["calls"]) == 2
+    chunks = JobLedger(wd / "cache" / "audio").chunks  # ledger saved
+    assert [chunks[k]["jobs"][-1]["status"] for k in ("tts-1", "tts-2")] == ["failed", "failed"]
+    store = Store(wd / "studio.db")
+    assert sorted(b["id"] for b in store.billed("run1")) == ["aud/j1", "aud/j2"]  # each billed once
+    assert CostGuard(store).spent_run("run1") == pytest.approx(0.005)
+    assert store.q("SELECT status FROM runs WHERE id='run1'")[0][0] == "cancelled"
+    assert (wd / "run1.log").read_text().count("chatty child output line") > 3  # the tee kept the log
+
+
+def test_an_emit_that_raises_never_aborts_the_remote_cancel(tmp_path, monkeypatch):
+    """Whatever the event sink does (a broken pipe raised by another channel), the run is cancelled and settled."""
+    wd = tmp_path / "wd"
+    store = _two_owned_jobs(wd)
+    monkeypatch.setenv("RUNPOD_API_KEY", "fake-key-not-real")
+    monkeypatch.setattr(runs_mod, "TEE_JOIN_S", 0.0)
+    store.start_stage("run1", "screenplay:sc1", "h", time.time() + 1)  # a progress event to emit while polling
+    attempts = []
+
+    def broken(name, data):
+        attempts.append(name)
+        raise BrokenPipeError(32, "Broken pipe")
+    http = FakeRunPod()
+    rm = RunManager(broken, poll_s=0.05, kill_grace_s=0.5, remote_http=http,
+                    remote_prices={"render": 0.001, "audio": 0.001})
+    proc = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    h = RunHandle(run_id="run1", workdir=wd, proc=proc, spawned=time.time(), result_path=wd / "r.json",
+                  paid=True, cache_keys=set())
+    rm.runs["run1"] = h
+    h.monitor = threading.Thread(target=rm._monitor, args=(h,), daemon=True)
+    h.monitor.start()
+    deadline = time.monotonic() + 10
+    while "run.stage" not in attempts and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert "run.stage" in attempts and h.active  # the poll's emit raised and the monitor kept watching
+    rm.shutdown()
+    assert h.done.is_set() and attempts[-1] == "run.finished"
+    assert h.finished["outcome"] == "cancelled"
+    assert sorted(c["remote_id"] for c in h.finished["remote"]["cancelled"]) == ["aud/j1", "aud/j2"]
+    chunks = JobLedger(wd / "cache" / "audio").chunks
+    assert [chunks[k]["jobs"][-1]["status"] for k in ("tts-1", "tts-2")] == ["failed", "failed"]
+    assert sorted(b["id"] for b in store.billed("run1")) == ["aud/j1", "aud/j2"]
+
+
 # --------------------------------------------------------------------------- late cancel
 def _slow_archive_plugin(tmp: Path) -> Path:
     """Plugin (entry point via .dist-info) that makes archiving wait, marking when it starts."""
