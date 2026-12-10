@@ -19,7 +19,7 @@ jobs:
       - name: USS schema is up to date
         run: ias schema /tmp/uss.json && diff <(python -m json.tool /tmp/uss.json) <(python -m json.tool schemas/uss-0.1.0.schema.json)
       - name: Serve protocol schema is up to date
-        run: ias serve --write-schema /tmp/serve.json && diff <(python -m json.tool /tmp/serve.json) <(python -m json.tool schemas/serve-1.1.0.schema.json)
+        run: ias serve --write-schema /tmp/serve.json && diff <(python -m json.tool /tmp/serve.json) <(python -m json.tool schemas/serve-1.2.0.schema.json)
       - name: Tests (incl. plugin independence)
         run: pytest -q
       - name: Lint (pyflakes rules)
