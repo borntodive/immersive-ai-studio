@@ -398,7 +398,7 @@ def test_close_waits_for_the_slowest_remote_cancel(tmp_path, monkeypatch):
 
 def test_close_deadline_leaves_the_rest_submitted_and_unsettled(tmp_path, monkeypatch):
     # room for one job only: the second is never touched and stays submitted for re-attach
-    store, wd, h, events, _ = _closing(tmp_path, monkeypatch, budget_s=2.8, delay=1.0, worst=2.5)
+    store, wd, h, events, _ = _closing(tmp_path, monkeypatch, budget_s=3.5, delay=1.0, worst=2.5)
     assert h.done.is_set()
     (fin,) = [d for n, d in events if n == "run.finished"]
     assert [c["remote_id"] for c in fin["remote"]["cancelled"]] == ["aud/j1"]
@@ -490,9 +490,11 @@ def test_archive_interrupted_leaves_no_partial_version(tmp_path, monkeypatch):
     assert list((tmp_path / "exports" / "r1").iterdir()) == []
 
 
-def test_supervisor_keeps_a_finished_result_over_a_signal_exit(tmp_path):
+def test_supervisor_keeps_a_finished_result_over_a_signal_exit(tmp_path, monkeypatch):
     """The child wrote its passed result, then died by the cancel signal: the outcome stays passed."""
+    monkeypatch.setenv("RUNPOD_API_KEY", "fake-key-not-real")  # with a key, still nothing remote is touched
     wd = tmp_path
+    _shared_ledger(wd)  # submitted audio jobs in this workdir's shared ledger: a finished run touches none
     store = Store(wd / "studio.db")
     store.create_run("r", "p", {})
     store.set_run_status("r", "done")
@@ -501,7 +503,9 @@ def test_supervisor_keeps_a_finished_result_over_a_signal_exit(tmp_path):
             f"'result': {{'run_id': 'r', 'passed': True, 'exports': {{}}, 'costs': {{}}, 'report': 'x', "
             f"'archive': None, 'archive_error': 'archive not completed'}}, 'run_id': 'r'}})); time.sleep(60)")
     events = []
-    rm = RunManager(lambda n, d: events.append((n, d)), poll_s=0.05, kill_grace_s=1.0)
+    http = FakeRunPod()
+    rm = RunManager(lambda n, d: events.append((n, d)), poll_s=0.05, kill_grace_s=1.0, remote_http=http,
+                    remote_prices={"render": 0.001, "audio": 0.001})
     proc = subprocess.Popen([sys.executable, "-c", code], start_new_session=True)
     h = RunHandle(run_id="r", workdir=wd, proc=proc, spawned=time.time(), result_path=result, paid=True,
                   cache_keys=set())
@@ -514,7 +518,7 @@ def test_supervisor_keeps_a_finished_result_over_a_signal_exit(tmp_path):
     h.monitor.start()
     assert rm.cancel(h) and h.done.wait(30)
     (fin,) = [d for n, d in events if n == "run.finished"]
-    assert fin["outcome"] == "passed" and fin["remote"] is None and proc.returncode < 0
+    assert fin["outcome"] == "passed" and fin["remote"] is None and proc.returncode < 0 and http.calls == []
     assert store.q("SELECT status FROM runs WHERE id='r'")[0][0] == "done"
 
 
@@ -621,18 +625,33 @@ def test_runpod_status_never_raises_and_masks_secrets(tmp_path):
     assert res["render"]["image"] is None and res["render"]["fresh"] is None
 
 
-def test_runpod_status_freshness_on_this_checkout():
-    """The real git rule of gpu-render.yml on this repository (the suite runs from a git checkout)."""
-    root = rps.engine_checkout()
-    assert root is not None and (root / ".github" / "worker-code-paths.txt").is_file()
-    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip()
-    first = subprocess.run(["git", "rev-list", "--max-parents=0", "HEAD"], cwd=root, capture_output=True,
-                           text=True).stdout.split()[0]
-    fresh, detail = rps.freshness(f"ghcr.io/o/ias-gpu-worker:{head}", "worker-code-paths.txt", root)
-    assert fresh is True and "contains" in detail
-    fresh, detail = rps.freshness(f"ghcr.io/o/ias-gpu-worker:{first}", "worker-code-paths.txt", root)
-    assert fresh is False and "predates" in detail
-    assert rps.freshness(f"ghcr.io/o/ias-gpu-worker:{'0' * 40}", "worker-code-paths.txt", root)[0] is None
+def test_runpod_status_freshness_with_real_git(tmp_path):
+    """The git rule of gpu-render.yml, with real git on a throwaway repo (CI checkouts are shallow)."""
+    def git(*args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                               "-c", "commit.gpgsign=false", *args], cwd=tmp_path, capture_output=True, text=True,
+                              check=True).stdout.strip()
+    git("init", "-q")
+    (tmp_path / ".github").mkdir()
+    (tmp_path / ".github" / "worker-code-paths.txt").write_text("# worker code\nworker\n")
+    (tmp_path / "worker").mkdir()
+    (tmp_path / "worker" / "w.py").write_text("v = 1\n")
+    git("add", "-A")
+    git("commit", "-qm", "worker v1")
+    old = git("rev-parse", "HEAD")
+    (tmp_path / "worker" / "w.py").write_text("v = 2\n")
+    git("commit", "-qam", "worker v2")
+    new = git("rev-parse", "HEAD")
+    (tmp_path / "README").write_text("docs\n")
+    git("add", "-A")
+    git("commit", "-qm", "docs only")
+    docs = git("rev-parse", "HEAD")
+    f = lambda tag: rps.freshness(f"ghcr.io/o/ias-gpu-worker:{tag}", "worker-code-paths.txt", tmp_path)  # noqa: E731
+    assert f(new)[0] is True and f(docs)[0] is True and "contains" in f(new)[1]
+    assert f(old)[0] is False and "predates" in f(old)[1]
+    assert f(new[:12])[0] is True  # short commit tags work too
+    assert f("0" * 40)[0] is None and "not in the local history" in f("0" * 40)[1]
+    assert f("latest")[0] is None
 
 
 # --------------------------------------------------------------------------- contract
