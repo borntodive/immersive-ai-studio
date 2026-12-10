@@ -121,7 +121,7 @@
 "engine.notFound.message" = "L'app usa il motore Python tramite l'eseguibile ias. Lo cerca in quest'ordine:";
 "engine.notFound.order1" = "1. il percorso scelto nelle Impostazioni;";
 "engine.notFound.order2" = "2. la variabile d'ambiente IAS_ENGINE;";
-"engine.notFound.order3" = "3. l'ambiente gestito in ~/Library/Application Support/ImmersiveAIStudio;";
+"engine.notFound.order3" = "3. l'ambiente gestito in ~/Library/Application Support/ImmersiveAIStudio/engine/.venv;";
 "engine.notFound.order4" = "4. il PATH.";
 "engine.notFound.install" = "Installa il motore dal repository (per esempio: uv venv e poi uv pip install -e .) e indica qui il file ias, che si trova nella cartella bin dell'ambiente.";
 "engine.failed.title" = "Avvio del motore non riuscito";
