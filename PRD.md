@@ -1,6 +1,6 @@
 # PRD – Immersive AI Studio
 
-Versione 0.3 (aggiunta app macOS, sezioni 9–13). Data: 2026-12-09.
+Versione 0.4 (app macOS, sezioni 9–13; progetto di T4). Data: 2026-12-10.
 
 > Questo file è l'**unica fonte di verità** del progetto. Se un altro documento, piano o messaggio lo
 > contraddice, vale il PRD, oppure il PRD va aggiornato prima di procedere. Lo modifica solo il
@@ -166,14 +166,15 @@ worker (~40 min, gratis) prima di un job a pagamento.
 | T2 | Ponte `ias serve` + schema e test del contratto | completato (PR #25) | no |
 | T3a | Audio a pagamento, lato motore: client job RunPod condiviso con il render, provider remoti voce e musica, saldo per ID del job remoto anche nell'hub, cache audio per contenuto, stima divisa per voce/musica/render, tetto di spesa approvato per run, ponte 1.1.0 | completato (PR #28; test di contratto client↔worker in PR #29) | sì (tocca `render/runpod.py`) |
 | T3b | Audio a pagamento, lato worker: handler `voice_design`/`tts`/`music`, immagine `ias-audio-worker` con pesi inclusi a revisione fissata, workflow con sola build sui PR e deploy manuale, endpoint dedicato | completato (PR #27); deploy e provino reale in attesa dell'ok di Andrea | immagine audio nuova |
-| T4 | App SwiftUI: Progetti ed Editor brief con validazione via ponte | da fare | no |
+| T4a | Pacchetto SwiftPM `apps/macos/`, client del ponte `ias serve` (processo figlio, JSON-lines, eventi, versione del protocollo), ricerca del motore, test contro il motore reale, job CI macOS | in corso | no |
+| T4b | Schermata Progetti ed Editor brief (form + YAML affiancati, validazione live via ponte) | in corso | no |
 | T5 | Render dall'app: preview, draft locale Metal con progresso per frame e annullamento (callback di fase e di frame nella pipeline, annullamento del job RunPod remoto), `archive_exports` collegato a CLI e ponte, player, report QA | da fare | sì |
 | T6 | RunPod nell'app: Keychain, stima calibrata, "Approva e spendi", spesa reale, freschezza immagine | da fare | no |
 | T7 | Provini voce/musica e rigenerazione della singola battuta | da fare | no |
 | T8 | VR e fulldome: anteprima navigabile; titoli di coda con crediti | da fare | da valutare |
 | T9 | Packaging (solo dopo l'ok di Andrea sui costi di firma) | da fare | no |
 
-Ordine: T1 e T2 in parallelo (file distinti) → T3 → T4 → T5 → T6 → T7 → T8 → T9.
+Ordine: T1 e T2 in parallelo (file distinti) → T3 → T4a → T4b → T5 → T6 → T7 → T8 → T9.
 
 ### T3 – progetto (2026-12-09)
 
@@ -221,6 +222,30 @@ risponde 404. Durata massima predefinita di un job via REST 5 minuti (il deploy 
 Il tempo di attesa dopo l'ultimo job (5 s nel nostro deploy) è fatturato; `delayTime` include l'avvio a
 freddo. Limite di dimensione dell'uscita via `/status`: non documentato, da qui il tetto prudente di 8 MB.
 
+### T4 – progetto (2026-12-10)
+
+**Pacchetto.** `apps/macos/` con tre target: `IASBridge` (client del ponte, solo Foundation), `StudioKit`
+(stato e logica senza viste: libreria dei progetti, documento brief, validazione) e `ImmersiveAIStudio`
+(viste SwiftUI). Unica dipendenza esterna: Yams 6.3.0 (MIT), versione fissata, usata solo per leggere lo YAML.
+
+**Il testo YAML è la fonte di verità del brief.** Il form è una vista su pochi campi di primo livello
+(nome, lingua, modalità, plugin, delivery, voci, musica, budget, fps). Una modifica dal form è una
+modifica mirata del testo: commenti e resto del file restano identici byte per byte (verificato dai test
+su `productions/*.yaml`). `approval` non è nel form: fa parte del controllo di spesa (T6).
+
+**Validazione.** Solo tramite `brief.validate` con `brief_text`, con ritardo dopo la digitazione; le
+risposte superate da una modifica successiva vengono scartate. Riga e colonna del ponte sono in punti di
+codice Unicode, convertite per l'editor.
+
+**Progetti.** Elenco dei brief (file scelti dall'utente, ricordati in un file JSON in Application Support)
+con stato di validazione. Ultimo render e spesa per produzione arrivano con T5, tramite un metodo del
+ponte: l'app non legge mai lo store SQLite del motore.
+
+**Motore.** L'app cerca l'eseguibile `ias` in quest'ordine: percorso scelto nelle impostazioni, variabile
+`IAS_ENGINE`, ambiente gestito in Application Support, `PATH`. Se manca mostra "Motore non trovato" con
+le istruzioni. La creazione automatica dell'ambiente con `uv` passa a T9 (packaging). Fino a T6 il
+processo figlio parte senza `RUNPOD_API_KEY` e senza variabili `IAS_RUNPOD_*`: da T4 nessuna spesa è possibile.
+
 ## 13. App macOS – decisioni
 
 | Data | Decisione |
@@ -233,6 +258,7 @@ freddo. Limite di dimensione dell'uscita via `/status`: non documentato, da qui 
 | 2026-12-09 | T3: endpoint audio separato; pesi nell'immagine a revisione fissata (`docker/audio-worker/models.json`); un solo modello in memoria video alla volta; ACE-Step resta caldo tra i job; modello linguistico di ACE-Step escluso (non usato). Durata massima di un job audio 20 minuti. |
 | 2026-12-09 | T3: il tetto passato dal ponte al motore è cumulativo per `run_id`: spesa già saldata + importo approvato × 1,01 + 0,01 EUR. Un errore di un job audio remoto chiude il run come errore, con il costo registrato. I provider remoti non entrano nell'impronta del run: i `run_id` esistenti non cambiano. |
 | 2026-12-09 | T3: stima audio non calibrata: 0,0005 EUR/s con margine 2×, parametri modificabili via `IAS_*`. |
+| 2026-12-10 | T4: YAML come fonte di verità del brief, form come vista con modifiche mirate del testo; Yams 6.3.0 (MIT) solo in lettura; bootstrap `uv` dell'ambiente rinviato a T9; colonne "ultimo render" e "spesa" dei Progetti rinviate a T5. |
 | 2026-12-09 | Misura su M1 Pro: draft 960×540 con mappe reali ≈ 6,5 s/frame su Cycles Metal (Blender 5.3.0). |
 
 Limiti noti da chiudere nei task successivi:
