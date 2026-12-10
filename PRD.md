@@ -170,12 +170,14 @@ worker (~40 min, gratis) prima di un job a pagamento.
 | T4b | Schermata Progetti ed Editor brief (form + YAML affiancati, validazione live via ponte) | completato (PR #31) | no |
 | T5a | Motore, ponte 1.2.0: elenco dei run (`runs.list`), archivio versionato degli export collegato a CLI e ponte, inizio di fase osservabile, log per run, ultimo fotogramma nel progresso, annullamento del job RunPod remoto | completato | no (nessun file di `render/`) |
 | T5b | App: schermate Render (preview e draft locale, progresso, log, annullamento) e Output (player, report QA, crediti, versioni), colonne ultimo render e spesa nei Progetti | completato | no |
-| T6 | RunPod nell'app: Keychain, stima calibrata, "Approva e spendi", spesa reale, freschezza immagine | da fare | no |
+| T6a | Motore, ponte 1.3.0: destinazione audio per run, proprietà dei job nel registro audio, annullamento remoto solo dei propri job, chiusura che non lascia conti a metà, stato RunPod (salute endpoint, immagine, freschezza) | in corso | no (nessun file di `render/` o `workers/`) |
+| T6b | App: chiave nel Keychain, impostazioni RunPod, stima con "Approva e spendi", spesa reale del mese, stato endpoint | in corso | no |
+| T6c | Calibrazione della stima sui costi reali: solo dopo il primo run a pagamento approvato (oggi non esistono dati) | da fare | no |
 | T7 | Provini voce/musica e rigenerazione della singola battuta | da fare | no |
 | T8 | VR e fulldome: anteprima navigabile; titoli di coda con crediti | da fare | da valutare |
 | T9 | Packaging (solo dopo l'ok di Andrea sui costi di firma) | da fare | no |
 
-Ordine: T1 e T2 in parallelo (file distinti) → T3 → T4a → T4b → T5a ∥ T5b → T6 → T7 → T8 → T9.
+Ordine: T1 e T2 in parallelo (file distinti) → T3 → T4a → T4b → T5a ∥ T5b → T6a ∥ T6b → T6c → T7 → T8 → T9.
 
 ### T3 – progetto (2026-12-09)
 
@@ -302,6 +304,39 @@ Limiti noti:
 - CI di #33 gira con il motore 1.1.0 finché #32 non è unito: l'app contro 1.2.0 è provata solo in locale.
 - Non provati a schermo: archivio delle versioni dall'app, pannello Log aperto, conferma di chiusura con render attivo, Impostazioni (Blender/ffmpeg). L'audio del video non è stato ascoltato (la traccia AAC è presente nel file).
 
+### T6 – progetto (2026-12-10)
+
+**Fatto di partenza.** Il motore sceglie voce e musica RunPod da solo ogni volta che chiave ed endpoint audio
+sono nell'ambiente. Appena l'app passa la chiave, anche l'anteprima gratuita diventerebbe a pagamento.
+Quindi la destinazione dell'audio diventa una scelta esplicita per run.
+
+**Ponte 1.3.0** (aggiunte compatibili, ognuna annunciata da una capacità in `hello`):
+
+| Capacità | Aggiunta |
+|---|---|
+| `run.audio` | opzione `audio: "local" \| "runpod"` su `estimate` e `run.start`. `local`: i provider a pagamento non vengono mai scelti, nemmeno con chiave ed endpoint presenti. `runpod`: comportamento attuale. Omessa: comportamento attuale (CLI e client 1.2.0 invariati). Non entra nell'impronta: `run_id` invariati |
+| `ledger.owner` | ogni job nel registro audio porta `run_id` di chi lo ha inviato o riagganciato. L'annullamento remoto ferma e salda solo i job del proprio run; quelli senza proprietario o di altri run non vengono toccati (restano da riagganciare) |
+| `runpod.status` | metodo `runpod.status` `{}` → `{key: bool, render: E, audio: E}` con `E = {configured: bool, endpoint: str\|null, health: {status: "ok"\|"error"\|"not_configured", workers: {idle, running, throttled}\|null, jobs: {in_queue, in_progress}\|null, error: str\|null}, image: str\|null, fresh: true\|false\|null, fresh_detail: str\|null}`. `fresh` è `null` quando non si può calcolare (motore non in un checkout git, immagine senza tag di commit): mai verde per difetto. Solo letture gratuite; timeout brevi; non solleva mai |
+| `run.blocked.early` | `run.start` a pagamento rifiuta subito, prima di ogni prenotazione: `not_configured` (chiave o endpoint mancanti per un componente a pagamento) e `brief_not_approved` (qualità `cinematic` senza `approval: approved` nel brief) |
+
+Altre regole del motore:
+* Chiusura (`Server.close`, fine di stdin): l'attesa copre l'annullamento remoto più lento; se scade, i job restano `submitted` e si riagganciano al run successivo. Mai un job saldato a metà.
+* Un annullamento che arriva dopo la fine del lavoro (durante la copia in archivio) non cambia l'esito `passed` e non sporca lo store: il run rilanciato costa 0 e non invia nulla (test).
+* La prenotazione fatta prima di un blocco viene rilasciata (test).
+* Nessuna chiamata reale a RunPod nei test: solo trasporti finti. Nessuna base URL sostituibile.
+
+**App.**
+* **Chiave**: solo nel Keychain (servizio `studio.immersive.ai.mac`, account `RUNPOD_API_KEY`). Mai in `settings.json`, nei log o nei messaggi d'errore. Le variabili `RUNPOD_*` ereditate dall'ambiente dell'app restano scartate. Con `IAS_SUPPORT_DIR` impostato l'app usa un deposito su file dentro quella cartella, mai il Keychain vero: le prove non leggono né cancellano la chiave di Andrea.
+* **Impostazioni RunPod** (non segrete, in `settings.json`): endpoint render, endpoint audio, prezzo al secondo render e audio, tetto mensile (predefinito 100). Passate al motore come `IAS_RUNPOD_ENDPOINT`, `IAS_RUNPOD_AUDIO_ENDPOINT`, `IAS_RUNPOD_EUR_PER_S`, `IAS_RUNPOD_AUDIO_EUR_PER_S` e `monthly_cap`. Cambiarle riavvia il motore (mai con un run attivo). Pannello stato da `runpod.status`.
+* **Render**: "Dove" = questo Mac o RunPod; "Audio" = voce di sistema e musica procedurale (gratis) o RunPod. L'app invia sempre `gpu` e `audio` espliciti. Senza capacità `run.audio` le scelte a pagamento restano spente e la chiave non viene passata al motore.
+* **Approva e spendi**: foglio con secondi GPU ed EUR per voce, musica e render, totale, già speso per questo run, avviso "stima non calibrata", spesa del mese e residuo presi da `spend.month` (che include la fatturazione RunPod). Il pulsante è attivo solo se: capacità `render.runpod`/`audio.runpod` per i componenti scelti, `within_caps`, `spend.month.runpod_status == ok`, brief salvato e valido, per `cinematic` `approval: approved` nel brief.
+* L'approvazione vale per il totale mostrato, legato al contenuto del brief salvato e alle opzioni: ogni modifica la annulla. Un clic = un solo `run.start` con `approval.approved_total_eur`. Dopo fallito, bloccato o annullato: nuova stima, nuovo clic. Nessun ritentativo automatico.
+* `cinematic`: il foglio non scrive mai `approval: approved` nel brief. Sono due cancelli, due azioni distinte: l'utente lo imposta nell'editor.
+* Annullamento di un run a pagamento: la conferma dice che il job remoto viene fermato e il tempo già usato viene addebitato; l'esito mostra `run.finished.remote`. Uscire con un run a pagamento attivo: stessa conferma.
+* Compatibilità: con un motore 1.2.0 l'app si comporta come T5.
+
+**Verifica senza spesa.** Motore: trasporti finti. App: test con servizi finti e, a schermo, un motore finto (script che parla il protocollo, passato con `IAS_ENGINE`) che recita approvazione, blocco e annullamento remoto. La prova reale da capo a fondo resta **non verificata** fino al provino approvato da Andrea.
+
 ## 13. App macOS – decisioni
 
 | Data | Decisione |
@@ -316,6 +351,7 @@ Limiti noti:
 | 2026-12-09 | T3: stima audio non calibrata: 0,0005 EUR/s con margine 2×, parametri modificabili via `IAS_*`. |
 | 2026-12-10 | T4: YAML come fonte di verità del brief, form come vista con modifiche mirate del testo; Yams 6.3.0 (MIT) solo in lettura; bootstrap `uv` dell'ambiente rinviato a T9; colonne "ultimo render" e "spesa" dei Progetti rinviate a T5. |
 | 2026-12-10 | T4: editor YAML basato su `NSTextView` (sostituzioni automatiche di virgolette e trattini disattivate, posizionamento del cursore per riga). Un client del ponte guida un solo processo; per riprovare dopo un errore se ne crea uno nuovo. Senza `IAS_ENGINE` i test di contratto Swift falliscono, non vengono saltati. |
+| 2026-12-10 | T6: audio a pagamento scelto per run (`audio`), mai implicito; calibrazione rinviata a T6c perché senza dati reali sarebbe inventata; "Approva e spendi" non modifica mai il brief. |
 | 2026-12-10 | T5: backend Blender invariato (progresso e annullamento già garantiti dal ponte, verificato con una prova reale); T5 diviso in T5a (motore) e T5b (app); RunPod dall'app resta spento fino a T6. |
 | 2026-12-09 | Misura su M1 Pro: draft 960×540 con mappe reali ≈ 6,5 s/frame su Cycles Metal (Blender 5.3.0). |
 
