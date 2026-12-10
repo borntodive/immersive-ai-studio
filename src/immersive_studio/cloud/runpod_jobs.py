@@ -68,7 +68,9 @@ class JobLedger:
 
     A unit (a render chunk, an audio batch) is keyed by a deterministic content key and holds
     ``jobs``: every remote job submitted for it, ``{"id", "endpoint", "status", "billed_ms",
-    "cost_eur"}``. The remote job id is written *before* polling starts and its billed time as
+    "cost_eur"}`` plus optional client tags (the shared audio ledger adds ``run_id``, the run that
+    submitted the job, and ``owner``, the run that last submitted or re-attached to it; entries
+    written before these tags existed simply lack them). The remote job id is written *before* polling starts and its billed time as
     soon as a terminal status reports it. A restarted process therefore re-attaches to running
     jobs, skips finished units and never loses the record of a paid job.
     """
@@ -159,6 +161,15 @@ class RunPodJobClient:
         # conservative: delayTime includes cold start (billed) and queueing (not billed)
         return int(r.get("executionTime") or 0) + int(r.get("delayTime") or 0)
 
+    # job ownership ---------------------------------------------------------------
+    def _submit_tags(self) -> dict:
+        """Extra fields stamped on a job entry this client submits (none by default)."""
+        return {}
+
+    def _reattach_tags(self) -> dict:
+        """Extra fields written on a saved job entry before re-attaching to it (none by default)."""
+        return {}
+
     # one paid unit ---------------------------------------------------------------
     def attach_or_submit(self, jobs: list[dict], payload: dict | Callable[[], dict],
                          save: Callable[[], None]) -> tuple[dict, dict, int]:
@@ -173,6 +184,10 @@ class RunPodJobClient:
         r = None
         if cur is not None and cur["status"] in ("submitted", "completed"):
             # re-attach to the saved remote job instead of paying for a new one
+            tags = self._reattach_tags()
+            if tags and any(cur.get(k) != v for k, v in tags.items()):
+                cur.update(tags)
+                save()  # the new owner is on disk before waiting
             try:
                 r = self._poll(cur["endpoint"], cur["id"])
             except RunPodError as exc:
@@ -183,7 +198,7 @@ class RunPodJobClient:
         if r is None:
             body = payload() if callable(payload) else payload
             cur = {"id": self._submit(body), "endpoint": self.endpoint, "status": "submitted",
-                   "billed_ms": None, "cost_eur": None}
+                   "billed_ms": None, "cost_eur": None, **self._submit_tags()}
             jobs.append(cur)
             save()  # job id on disk BEFORE waiting: a crash can no longer orphan it
             r = self._poll(self.endpoint, cur["id"])

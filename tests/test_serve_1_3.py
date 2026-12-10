@@ -1,0 +1,679 @@
+"""`ias serve` 1.3.0: audio destination per run, ledger owner, runpod.status, early refusal, close, late cancel.
+
+RunPod is never called. Keys and endpoints are fake values; in-process tests replace
+``urllib.request.urlopen`` with a tripwire that records and refuses every request, subprocess
+servers get a dead proxy, and the remote paths run on fake transports only.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import textwrap
+import threading
+import time
+import urllib.request
+from pathlib import Path
+from types import SimpleNamespace
+
+import jsonschema
+import pytest
+
+from immersive_studio.cloud.runpod_jobs import JobLedger
+from immersive_studio.core.brief import load_brief
+from immersive_studio.core.costs import CostGuard
+from immersive_studio.core.pipeline import Pipeline, StudioConfig
+from immersive_studio.core.store import Store
+from immersive_studio.serve import child as child_mod
+from immersive_studio.serve import remote as remote_mod
+from immersive_studio.serve import runpod_status as rps
+from immersive_studio.serve import runs as runs_mod
+from immersive_studio.serve.runs import RunHandle, RunManager
+from immersive_studio.serve.schema import (CAPABILITIES_1_2, CAPABILITIES_1_3, ERROR_CODES, EVENTS, METHODS,
+                                           RUN_STATES, build_schema)
+from immersive_studio.serve.server import Server, ServeError
+
+from conftest import FOREST, ROOT, SATURN
+from test_remote_audio import Crash, FakeAudio, _forest_with, _pipeline
+from test_serve import FAST_RUN, _group_gone, serve  # noqa: F401 (fixture)
+from test_serve_1_2 import MAIN_RUN_IDS, FakeRunPod
+
+FAKE_ENV = {"RUNPOD_API_KEY": "fake-key-not-real", "IAS_RUNPOD_ENDPOINT": "fake-render-ep",
+            "IAS_RUNPOD_AUDIO_ENDPOINT": "fake-audio-ep", "IAS_DISABLE_QWEN_TTS": "1"}
+DEAD_PROXY = {"HTTPS_PROXY": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9", "NO_PROXY": ""}
+
+
+class Tripwire:
+    """Stands in for urllib.request.urlopen: records the URL, never connects, always fails."""
+
+    def __init__(self):
+        self.calls: list[str] = []
+
+    def __call__(self, req, *a, **kw):
+        self.calls.append(req.full_url if hasattr(req, "full_url") else str(req))
+        raise OSError("network disabled in tests")
+
+
+@pytest.fixture
+def tripwire(monkeypatch):
+    t = Tripwire()
+    monkeypatch.setattr(urllib.request, "urlopen", t)
+    with pytest.raises(OSError):  # proves the wire is armed for every urllib user (job client, admin)
+        urllib.request.urlopen("https://api.runpod.ai/v2/x/health")
+    assert t.calls == ["https://api.runpod.ai/v2/x/health"]
+    t.calls.clear()
+    return t
+
+
+def _server(tmp_path, monkeypatch, env: dict | None = None):
+    for k in ("RUNPOD_API_KEY", "IAS_RUNPOD_ENDPOINT", "IAS_RUNPOD_AUDIO_ENDPOINT"):
+        monkeypatch.delenv(k, raising=False)
+    for k, v in (env or {}).items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setenv("IAS_DISABLE_QWEN_TTS", "1")
+    server = Server(SimpleNamespace(send=lambda obj: True, close=lambda: None), tmp_path / "studio")
+    started: list[dict] = []
+    monkeypatch.setattr(server.runs, "start",
+                        lambda **kw: started.append(kw) or SimpleNamespace(proc=SimpleNamespace(pid=1)))
+    return server, started
+
+
+def _refused(fn, params) -> ServeError:
+    with pytest.raises(ServeError) as exc:
+        fn(params)
+    return exc.value
+
+
+# --------------------------------------------------------------------------- run.audio
+def test_audio_local_runs_free_with_key_and_endpoints_set(tmp_path, monkeypatch, tripwire):
+    """Key and both endpoints configured, gpu local + audio local, no approval: free run, no request."""
+    server, started = _server(tmp_path, monkeypatch, FAKE_ENV)
+    params = {**FAST_RUN, "gpu": "local", "audio": "local"}
+    est = server.estimate(params)
+    b = est["breakdown"]
+    assert est["paid"] is False and est["total_eur"] == 0.0
+    assert not b["voice"]["paid"] and not b["voice"]["provider"].startswith("runpod.")
+    assert not b["music"]["paid"] and not b["music"]["provider"].startswith("runpod.")
+    res = server.run_start(params)  # no approval needed
+    assert res["paid"] is False and res["estimate"] is None
+    (spec,) = started
+    assert spec["paid"] is False and spec["config"]["audio"] == "local" and spec["config"]["allow_paid"] is False
+    # the run child, in-process: passes, costs nothing, makes no request
+    out = child_mod.execute({"config": spec["config"], "brief": spec["brief"], "run_id": res["run_id"]})
+    assert out["outcome"] == "passed", out
+    assert out["result"]["costs"]["run_total_eur"] == 0.0
+    providers = json.loads((Path(res["run_dir"]) / "manifest.json").read_text())["providers"]
+    assert not [e for e in providers if e["provider"].startswith("runpod.")]
+    assert tripwire.calls == []
+    # control: the same environment without "audio" (1.2.0 behaviour) selects the paid audio engines
+    err = _refused(server.run_start, {**FAST_RUN, "gpu": "local"})
+    assert err.code == "approval_required" and err.data["components"] == ["voice", "music"]
+    assert tripwire.calls == []
+    server.pool.shutdown(wait=True)
+
+
+def test_audio_option_never_changes_run_ids(tmp_path):
+    for audio in (None, "local", "runpod"):
+        for (brief, allow_paid), rid in MAIN_RUN_IDS.items():
+            assert Pipeline(StudioConfig(workdir=tmp_path, audio=audio)).run_id(load_brief(brief), allow_paid) == rid
+    with pytest.raises(ValueError, match="audio"):
+        Pipeline(StudioConfig(workdir=tmp_path, audio="cloud"))
+
+
+def test_audio_local_hides_remote_engines_even_on_an_injected_hub(tmp_path, monkeypatch):
+    for k, v in FAKE_ENV.items():
+        monkeypatch.setenv(k, v)
+    from immersive_studio.providers.base import Capability
+    default = Pipeline(StudioConfig(workdir=tmp_path))
+    assert default.hub.preferred(Capability.TTS).id == "runpod.qwen3_tts"  # configured: chosen (1.2.0)
+    local = Pipeline(StudioConfig(workdir=tmp_path, audio="local"))
+    ids = {p.id for p in local.hub.all()}
+    assert not {"runpod.qwen3_tts", "runpod.ace_step_music"} & ids
+    assert not local.hub.preferred(Capability.TTS).paid and not local.hub.preferred(Capability.MUSIC).paid
+    injected = Pipeline(StudioConfig(workdir=tmp_path, audio="local"), hub=default.hub)
+    assert not {"runpod.qwen3_tts", "runpod.ace_step_music"} & {p.id for p in injected.hub.all()}
+    assert injected.paid_components(load_brief(FOREST)) == []
+
+
+def test_audio_stage_keys_follow_the_engine(tmp_path, monkeypatch):
+    """Caching: the run id ignores ``audio`` but every voice/music stage key names its engine."""
+    for k, v in FAKE_ENV.items():
+        monkeypatch.setenv(k, v)
+    prod = load_brief(FOREST)
+    paid = Pipeline(StudioConfig(workdir=tmp_path, audio="runpod"))
+    free = Pipeline(StudioConfig(workdir=tmp_path, audio="local"))
+    jp, jf = paid._tts_jobs(prod, tmp_path), free._tts_jobs(prod, tmp_path)
+    assert set(jp) == set(jf)
+    for clip in jp:
+        assert jp[clip][1]["engine"] == "runpod.qwen3_tts" and jf[clip][1]["engine"] != "runpod.qwen3_tts"
+        assert paid._stage_hash(*jp[clip][:2]) != free._stage_hash(*jf[clip][:2])
+
+
+# --------------------------------------------------------------------------- run.blocked.early
+def test_paid_run_start_is_refused_early_in_order(tmp_path, monkeypatch, tripwire):
+    server, started = _server(tmp_path, monkeypatch)  # nothing configured
+    draft = {**FAST_RUN, "quality": "draft", "gpu": "runpod", "audio": "local"}
+    err = _refused(server.run_start, draft)
+    assert err.code == "not_configured"
+    assert err.data == {"components": ["render"], "missing": {"render": ["RUNPOD_API_KEY", "IAS_RUNPOD_ENDPOINT"]}}
+    # an explicit RunPod audio request never falls back silently to the free engines
+    err = _refused(server.run_start, {**FAST_RUN, "audio": "runpod"})
+    assert err.code == "not_configured" and err.data["missing"] == {
+        "voice": ["RUNPOD_API_KEY", "IAS_RUNPOD_AUDIO_ENDPOINT"], "music": ["RUNPOD_API_KEY", "IAS_RUNPOD_AUDIO_ENDPOINT"]}
+    # configuration errors come before brief errors, which come before the approval gate
+    cinematic = {**draft, "quality": "cinematic"}
+    assert _refused(server.run_start, cinematic).code == "not_configured"
+    monkeypatch.setenv("RUNPOD_API_KEY", FAKE_ENV["RUNPOD_API_KEY"])
+    err = _refused(server.run_start, {**FAST_RUN, "audio": "runpod"})
+    assert err.code == "not_configured" and "RUNPOD_API_KEY" not in json.dumps(err.data["missing"])
+    assert FAKE_ENV["RUNPOD_API_KEY"] not in json.dumps(err.data) + err.message  # names only, never values
+    monkeypatch.setenv("IAS_RUNPOD_ENDPOINT", "fake-render-ep")
+    err = _refused(server.run_start, {**cinematic, "approval": {"approved_total_eur": 100.0}})
+    assert err.code == "brief_not_approved" and err.data["quality"] == "cinematic"
+    assert _refused(server.run_start, draft).code == "approval_required"
+    err = _refused(server.run_start, {**draft, "approval": {"approved_total_eur": 0.0}})
+    assert err.code == "approval_exceeded" and err.data["estimate"]["paid"] is True
+    assert started == [] and tripwire.calls == []
+    # only the estimate's free local steps were ever recorded: nothing paid, nothing left reserved
+    assert not Store(tmp_path / "studio" / "studio.db").q(
+        "SELECT * FROM costs WHERE status='reserved' OR actual > 0 OR provider LIKE '%runpod%'")
+    # the gate accepts the fresh estimate; the RunPod billing read is faked, the run is not started here
+    from immersive_studio.cloud import runpod_admin
+    monkeypatch.setattr(runpod_admin.RunPodAdmin, "month_spend_usd", lambda self: 0.0)
+    ok = server.run_start({**draft, "approval": {"approved_total_eur": err.data["estimate"]["total_eur"]}})
+    assert ok["paid"] is True and started[0]["config"]["allow_paid"] is True
+    assert tripwire.calls == []
+    server.pool.shutdown(wait=True)
+
+
+def test_free_runs_are_never_refused_early(tmp_path, monkeypatch):
+    server, started = _server(tmp_path, monkeypatch)
+    for params in (FAST_RUN, {**FAST_RUN, "audio": "local"}, {**FAST_RUN, "quality": "cinematic", "gpu": "local"}):
+        assert server.run_start(params)["paid"] is False
+    assert len(started) == 3
+    server.pool.shutdown(wait=True)
+
+
+def test_reservation_before_a_block_in_the_child_is_released(tmp_path, monkeypatch, tripwire):
+    """allow_paid run whose paid render backend turns out unavailable: the render reservation goes back."""
+    for k in ("RUNPOD_API_KEY", "IAS_RUNPOD_ENDPOINT", "IAS_RUNPOD_AUDIO_ENDPOINT"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("IAS_DISABLE_QWEN_TTS", "1")
+    wd = tmp_path / "studio"
+    server = Server(SimpleNamespace(send=lambda obj: True, close=lambda: None), wd)
+    cfg = {**server._config({**FAST_RUN, "quality": "draft", "gpu": "runpod", "audio": "local"}, wd),
+           "allow_paid": True, "approved_total_eur": 5.0}
+    out = child_mod.execute({"config": cfg, "brief": str(FOREST), "run_id": "x"})
+    assert out["outcome"] == "blocked" and "not available" in out["message"]
+    rows = Store(wd / "studio.db").q("SELECT provider, status, actual FROM costs WHERE provider LIKE '%runpod%'")
+    assert [tuple(r) for r in rows] == [("render.runpod", "released", 0.0)]  # reserved before, released
+    assert not Store(wd / "studio.db").q("SELECT * FROM costs WHERE status='reserved' OR actual > 0")
+    assert CostGuard(Store(wd / "studio.db")).spent_month() == 0.0
+    assert tripwire.calls == []
+    server.pool.shutdown(wait=True)
+
+
+# --------------------------------------------------------------------------- ledger.owner
+def _ledger(wd: Path) -> dict:
+    return json.loads((wd / "cache" / "audio" / "runpod_jobs.json").read_text())
+
+
+def test_audio_jobs_record_their_owner_and_reattach_moves_it(tmp_path):
+    srv = FakeAudio()
+    srv.crash_task = "tts"  # run A dies while waiting for its tts job
+    pipe_a = _pipeline(tmp_path, srv)
+    with pytest.raises(Crash):
+        pipe_a.run(load_brief(FOREST))
+    run_a = pipe_a.store.q("SELECT id FROM runs ORDER BY created DESC")[0][0]
+    jobs = {j["id"]: j for c in _ledger(tmp_path)["chunks"].values() for j in c["jobs"]}
+    assert jobs["a1"]["status"] == "submitted"
+    assert all(j["run_id"] == j["owner"] == run_a for j in jobs.values())
+    # run B (another brief, same workdir) re-attaches A's paid job: B becomes its owner, A stays the submitter
+    prod_b = _forest_with("Lumo segue la luce della sua lanterna.", "Lumo segue la luce della sua candela.")
+    res_b = _pipeline(tmp_path, srv).run(prod_b)
+    assert res_b.run_id != run_a and res_b.report.passed
+    jobs = {j["id"]: j for c in _ledger(tmp_path)["chunks"].values() for j in c["jobs"]}
+    assert jobs["a1"]["run_id"] == run_a and jobs["a1"]["owner"] == res_b.run_id
+    assert jobs["a0"]["owner"] == run_a  # finished before: never re-attached
+    assert [j["task"] for j in srv.runs()].count("voice_design") == 1  # nothing paid twice
+
+
+def test_old_ledger_entries_without_owner_still_load(tmp_path):
+    aud = JobLedger(tmp_path)
+    aud.chunks["music-k"] = {"task": "music", "status": "pending", "outputs": {}, "meta": {}, "jobs": [
+        {"id": "a1", "endpoint": "aud", "status": "submitted", "billed_ms": None, "cost_eur": None}]}
+    aud.save()
+    assert JobLedger(tmp_path).data["version"] == 1 and JobLedger(tmp_path).chunks["music-k"]["jobs"][0]["id"] == "a1"
+
+
+def _shared_ledger(wd: Path) -> Store:
+    """Run A interrupted with a submitted job and a billed (unsettled) one; an unowned old job; run B's job."""
+    store = Store(wd / "studio.db")
+    for rid in ("runA", "runB"):
+        store.create_run(rid, "prod", {"quality": "preview"})
+    guard = CostGuard(store)
+    guard.policy.allow_paid = True
+    guard.authorize(run_id="runB", production_id="prod", production_budget=10, provider="runpod.qwen3_tts",
+                    capability="tts", estimate_eur=1.0, paid=True)
+    aud = JobLedger(wd / "cache" / "audio")
+
+    def job(jid, owner, status="submitted", ms=None):
+        j = {"id": jid, "endpoint": "aud", "status": status, "billed_ms": ms, "cost_eur": None if ms is None
+             else ms / 1000 * 0.001}
+        return {**j, "run_id": owner, "owner": owner} if owner else j
+    aud.chunks["tts-A"] = {"task": "tts", "status": "pending", "outputs": {}, "meta": {}, "jobs": [job("a1", "runA")]}
+    aud.chunks["tts-A2"] = {"task": "tts", "status": "failed", "outputs": {}, "meta": {},
+                            "jobs": [job("a2", "runA", "failed", 3000)]}
+    aud.chunks["music-old"] = {"task": "music", "status": "pending", "outputs": {}, "meta": {},
+                               "jobs": [job("o1", None)]}
+    aud.chunks["tts-B"] = {"task": "tts", "status": "pending", "outputs": {}, "meta": {}, "jobs": [job("b1", "runB")]}
+    aud.save()
+    return store
+
+
+def test_cancel_touches_only_the_runs_own_audio_jobs(tmp_path):
+    wd = tmp_path / "wd"
+    store = _shared_ledger(wd)
+    http = FakeRunPod()
+    rep = remote_mod.cancel_remote_jobs(store, wd, "runB", api_key="fake-key-not-real", http=http,
+                                        prices={"render": 0.001, "audio": 0.001}, sleep=lambda s: None)
+    assert [c["remote_id"] for c in rep["cancelled"]] == ["aud/b1"] and rep["not_cancelled"] == []
+    assert [u for _, u in http.calls if "/a1" in u or "/o1" in u or "/a2" in u] == []  # no /cancel, no /status
+    chunks = JobLedger(wd / "cache" / "audio").chunks
+    assert chunks["tts-A"]["jobs"][-1]["status"] == "submitted"  # left for A (or the next run) to re-attach
+    assert chunks["music-old"]["jobs"][-1]["status"] == "submitted"
+    assert chunks["tts-B"]["jobs"][-1]["status"] == "failed"
+    assert [b["id"] for b in store.billed("runB")] == ["aud/b1"]  # A's billed job is not attributed to B
+    assert store.billed("runA") == [] and CostGuard(store).spent_run("runB") == pytest.approx(0.0025)
+    # A's own cancel later settles A's billed job, once
+    rep_a = remote_mod.cancel_remote_jobs(store, wd, "runA", api_key="fake-key-not-real", http=FakeRunPod(),
+                                          prices={"render": 0.001, "audio": 0.001}, sleep=lambda s: None)
+    assert sorted(b["id"] for b in store.billed("runA")) == ["aud/a1", "aud/a2"]
+    assert [c["remote_id"] for c in rep_a["cancelled"]] == ["aud/a1"]
+    assert JobLedger(wd / "cache" / "audio").chunks["music-old"]["jobs"][-1]["status"] == "submitted"
+
+
+def test_cancelled_run_b_through_the_supervisor_leaves_run_a_alone(tmp_path, monkeypatch):
+    wd = tmp_path / "wd"
+    store = _shared_ledger(wd)
+    monkeypatch.setenv("RUNPOD_API_KEY", "fake-key-not-real")
+    http = FakeRunPod()
+    events = []
+    rm = RunManager(lambda n, d: events.append((n, d)), poll_s=0.05, kill_grace_s=1.0, remote_http=http,
+                    remote_prices={"render": 0.001, "audio": 0.001})
+    proc = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    h = RunHandle(run_id="runB", workdir=wd, proc=proc, spawned=time.time(), result_path=wd / "serve" / "b.json",
+                  paid=True, cache_keys=set())
+    rm.runs["runB"] = h
+    h.monitor = threading.Thread(target=rm._monitor, args=(h,), daemon=True)
+    h.monitor.start()
+    assert rm.cancel(h) and h.done.wait(30)
+    (fin,) = [d for n, d in events if n == "run.finished"]
+    assert fin["outcome"] == "cancelled" and [c["remote_id"] for c in fin["remote"]["cancelled"]] == ["aud/b1"]
+    assert not [u for _, u in http.calls if "/b1" not in u]
+    assert JobLedger(wd / "cache" / "audio").chunks["tts-A"]["jobs"][-1]["status"] == "submitted"
+    assert [b["id"] for b in store.billed("runB")] == ["aud/b1"]
+
+
+def test_settlement_precedes_the_ledger_write(tmp_path, monkeypatch):
+    """Dying (or failing) between settling and saving the ledger leaves the job submitted but counted once."""
+    wd = tmp_path / "wd"
+    store = _shared_ledger(wd)
+
+    def boom(self):
+        raise OSError("disk full")
+    monkeypatch.setattr(JobLedger, "save", boom)
+    rep = remote_mod.cancel_remote_jobs(store, wd, "runB", api_key="fake-key-not-real", http=FakeRunPod(),
+                                        prices={"render": 0.001, "audio": 0.001}, sleep=lambda s: None)
+    assert rep["settled_eur"] == pytest.approx(0.0025) and "ledger not saved" in rep["not_cancelled"][0]["error"]
+    monkeypatch.undo()
+    assert JobLedger(wd / "cache" / "audio").chunks["tts-B"]["jobs"][-1]["status"] == "submitted"
+    # the next pass (or a re-attach) sees it again: the settlement by remote id is not repeated
+    remote_mod.cancel_remote_jobs(store, wd, "runB", api_key="fake-key-not-real", http=FakeRunPod(),
+                                  prices={"render": 0.001, "audio": 0.001}, sleep=lambda s: None)
+    assert CostGuard(store).spent_run("runB") == pytest.approx(0.0025)
+    assert [b["id"] for b in store.billed("runB")] == ["aud/b1"]
+
+
+# --------------------------------------------------------------------------- close
+class SlowRunPod(FakeRunPod):
+    def __init__(self, delay: float):
+        super().__init__()
+        self.delay = delay
+
+    def __call__(self, method, url, headers, body):
+        time.sleep(self.delay)
+        return super().__call__(method, url, headers, body)
+
+
+def _two_owned_jobs(wd: Path) -> Store:
+    store = Store(wd / "studio.db")
+    store.create_run("run1", "prod", {"quality": "preview"})
+    guard = CostGuard(store)
+    guard.policy.allow_paid = True
+    guard.authorize(run_id="run1", production_id="prod", production_budget=10, provider="runpod.qwen3_tts",
+                    capability="tts", estimate_eur=1.0, paid=True)
+    aud = JobLedger(wd / "cache" / "audio")
+    for k in ("1", "2"):
+        aud.chunks[f"tts-{k}"] = {"task": "tts", "status": "pending", "outputs": {}, "meta": {}, "jobs": [
+            {"id": f"j{k}", "endpoint": "aud", "status": "submitted", "billed_ms": None, "cost_eur": None,
+             "run_id": "run1", "owner": "run1"}]}
+    aud.save()
+    return store
+
+
+def _closing(tmp_path, monkeypatch, budget_s: float, delay: float, worst: float):
+    wd = tmp_path / "wd"
+    store = _two_owned_jobs(wd)
+    monkeypatch.setenv("RUNPOD_API_KEY", "fake-key-not-real")
+    monkeypatch.setattr(runs_mod, "TEE_JOIN_S", 0.0)
+    http = SlowRunPod(delay)
+    events = []
+    rm = RunManager(lambda n, d: events.append((n, d)), poll_s=0.05, kill_grace_s=0.5, remote_http=http,
+                    remote_prices={"render": 0.001, "audio": 0.001}, remote_budget_s=budget_s, settle_grace_s=10.0,
+                    remote_job_worst_s=worst)
+    proc = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    h = RunHandle(run_id="run1", workdir=wd, proc=proc, spawned=time.time(), result_path=wd / "r.json",
+                  paid=True, cache_keys=set())
+    rm.runs["run1"] = h
+    h.monitor = threading.Thread(target=rm._monitor, args=(h,), daemon=True)
+    h.monitor.start()
+    t0 = time.monotonic()
+    rm.shutdown()
+    return store, wd, h, events, time.monotonic() - t0
+
+
+def test_close_waits_for_the_slowest_remote_cancel(tmp_path, monkeypatch):
+    # each job: POST /cancel + GET /status at 1 s each; the old fixed 15 s wait is gone: the wait is the deadline
+    store, wd, h, events, took = _closing(tmp_path, monkeypatch, budget_s=6.0, delay=1.0, worst=2.5)
+    assert h.done.is_set() and took >= 4.0
+    (fin,) = [d for n, d in events if n == "run.finished"]
+    assert sorted(c["remote_id"] for c in fin["remote"]["cancelled"]) == ["aud/j1", "aud/j2"]
+    chunks = JobLedger(wd / "cache" / "audio").chunks
+    assert [chunks[k]["jobs"][-1]["status"] for k in ("tts-1", "tts-2")] == ["failed", "failed"]
+    assert sorted(b["id"] for b in store.billed("run1")) == ["aud/j1", "aud/j2"]
+    # the real budget covers several jobs at their worst case (POST + 3 GET at 5 s, 2 pauses: 22 s each)
+    assert remote_mod.JOB_WORST_S == 22.0 and runs_mod.REMOTE_CANCEL_BUDGET_S >= 3 * remote_mod.JOB_WORST_S
+
+
+def test_close_deadline_leaves_the_rest_submitted_and_unsettled(tmp_path, monkeypatch):
+    # room for one job only: the second is never touched and stays submitted for re-attach
+    store, wd, h, events, _ = _closing(tmp_path, monkeypatch, budget_s=2.8, delay=1.0, worst=2.5)
+    assert h.done.is_set()
+    (fin,) = [d for n, d in events if n == "run.finished"]
+    assert [c["remote_id"] for c in fin["remote"]["cancelled"]] == ["aud/j1"]
+    (left,) = fin["remote"]["not_cancelled"]
+    assert left["remote_id"] == "aud/j2" and "server closing" in left["error"]
+    chunks = JobLedger(wd / "cache" / "audio").chunks
+    assert chunks["tts-1"]["jobs"][-1]["status"] == "failed" and chunks["tts-2"]["jobs"][-1]["status"] == "submitted"
+    assert chunks["tts-2"]["jobs"][-1]["billed_ms"] is None
+    assert [b["id"] for b in store.billed("run1")] == ["aud/j1"]
+
+
+# --------------------------------------------------------------------------- late cancel
+def _slow_archive_plugin(tmp: Path) -> Path:
+    """Plugin (entry point via .dist-info) that makes archiving wait, marking when it starts."""
+    root = tmp / "slow_site"
+    dist = root / "ias_slow_archive-0.0.1.dist-info"
+    dist.mkdir(parents=True)
+    (dist / "METADATA").write_text("Metadata-Version: 2.1\nName: ias-slow-archive\nVersion: 0.0.1\n")
+    (dist / "entry_points.txt").write_text("[immersive_studio.plugins]\nslowarchive = ias_slow_archive:plugin\n")
+    (root / "ias_slow_archive.py").write_text(textwrap.dedent("""
+        import os, time
+        from pathlib import Path
+        from immersive_studio.delivery import archive
+        from immersive_studio.core.plugins import BasePlugin
+        _orig = archive.archive_exports
+        def slow(run_dir, dest_root, now=None):
+            Path(os.environ["IAS_TEST_ARCHIVE_MARKER"]).write_text("archiving")
+            for _ in range(600):
+                time.sleep(0.1)
+            return _orig(run_dir, dest_root, now)
+        archive.archive_exports = slow
+        class Slow(BasePlugin):
+            id = "slowarchive"
+            version = "0.0.1"
+            description = "slow archive (test only)"
+        plugin = Slow()
+    """))
+    return root
+
+
+def test_cancel_during_archive_keeps_the_passed_run(serve, tmp_path):  # noqa: F811
+    marker = tmp_path / "archiving"
+    s = serve(pythonpath=_slow_archive_plugin(tmp_path), extra_env={"IAS_TEST_ARCHIVE_MARKER": str(marker)})
+    start = s.call("run.start", {**FAST_RUN, "archive": True})["result"]
+    rid = start["run_id"]
+    end = time.monotonic() + 300
+    while not marker.exists():
+        assert time.monotonic() < end, "the run never reached the archive"
+        time.sleep(0.1)
+    assert s.call("run.cancel", {"run_id": rid})["result"]["cancelled"] is True
+    fin = s.wait_event(lambda e: e["event"] == "run.finished" and e["data"]["run_id"] == rid)["data"]
+    assert fin["outcome"] == "passed" and fin["result"]["passed"] is True, fin
+    assert fin["result"]["archive"] is None and "cancelled while archiving" in fin["result"]["archive_error"]
+    assert fin["remote"] is None
+    assert _group_gone(start["pid"])
+    status = s.call("run.status", {"run_id": rid})["result"]
+    assert status["state"] == "passed" and status["store_status"] == "done"
+    assert not list((s.workdir / "exports").glob(f"{rid}/*"))  # no half-copied version left behind
+    (row,) = [r for r in s.call("runs.list", {})["result"]["runs"] if r["run_id"] == rid]
+    assert row["state"] == "passed" and row["archives"] == []
+    # running it again costs nothing and recomputes nothing
+    s.events.clear()
+    again = s.call("run.start", FAST_RUN)["result"]
+    assert again["run_id"] == rid and again["paid"] is False
+    fin = s.wait_event(lambda e: e["event"] == "run.finished" and e["data"]["run_id"] == rid)["data"]
+    assert fin["outcome"] == "passed" and fin["result"]["costs"]["run_total_eur"] == 0.0
+    stages = [e["data"] for e in s.events if e["event"] == "run.stage" and e["data"]["run_id"] == rid]
+    assert stages and not [st for st in stages if st["status"] in ("started", "computed")], stages
+    assert s.close() == 0
+
+
+def test_archive_interrupted_leaves_no_partial_version(tmp_path, monkeypatch):
+    from immersive_studio.delivery import archive
+    run_dir = tmp_path / "runs" / "r1"
+    (run_dir / "deliveries" / "flat_2d").mkdir(parents=True)
+    (run_dir / "deliveries" / "flat_2d" / "f.mp4").write_bytes(b"x")
+    (run_dir / "manifest.json").write_text(json.dumps({"run_id": "r1", "exports": {
+        "flat_2d": {"path": str(run_dir / "deliveries" / "flat_2d" / "f.mp4")}}}))
+    (run_dir / "quality_report.md").write_text("ok")
+
+    def stop(*a, **kw):
+        raise child_mod.ArchiveCancelled()
+    real = archive.shutil.copy2
+    calls = []
+    monkeypatch.setattr(archive.shutil, "copy2", lambda *a, **kw: calls.append(a) or (
+        stop() if len(calls) == 2 else real(*a, **kw)))
+    res = child_mod._archive_cancellable(True, run_dir, tmp_path / "exports")
+    assert res["archive"] is None and "cancelled while archiving" in res["archive_error"]
+    assert list((tmp_path / "exports" / "r1").iterdir()) == []
+
+
+def test_supervisor_keeps_a_finished_result_over_a_signal_exit(tmp_path):
+    """The child wrote its passed result, then died by the cancel signal: the outcome stays passed."""
+    wd = tmp_path
+    store = Store(wd / "studio.db")
+    store.create_run("r", "p", {})
+    store.set_run_status("r", "done")
+    result = wd / "r.result.json"
+    code = (f"import json, time; open({str(result)!r}, 'w').write(json.dumps({{'outcome': 'passed', "
+            f"'result': {{'run_id': 'r', 'passed': True, 'exports': {{}}, 'costs': {{}}, 'report': 'x', "
+            f"'archive': None, 'archive_error': 'archive not completed'}}, 'run_id': 'r'}})); time.sleep(60)")
+    events = []
+    rm = RunManager(lambda n, d: events.append((n, d)), poll_s=0.05, kill_grace_s=1.0)
+    proc = subprocess.Popen([sys.executable, "-c", code], start_new_session=True)
+    h = RunHandle(run_id="r", workdir=wd, proc=proc, spawned=time.time(), result_path=result, paid=True,
+                  cache_keys=set())
+    rm.runs["r"] = h
+    end = time.monotonic() + 30
+    while not result.exists():
+        assert time.monotonic() < end
+        time.sleep(0.05)
+    h.monitor = threading.Thread(target=rm._monitor, args=(h,), daemon=True)
+    h.monitor.start()
+    assert rm.cancel(h) and h.done.wait(30)
+    (fin,) = [d for n, d in events if n == "run.finished"]
+    assert fin["outcome"] == "passed" and fin["remote"] is None and proc.returncode < 0
+    assert store.q("SELECT status FROM runs WHERE id='r'")[0][0] == "done"
+
+
+# --------------------------------------------------------------------------- runpod.status
+class FakeStatusHttp:
+    """GET-only RunPod reads: /health of each endpoint, admin endpoint and template lists."""
+
+    def __init__(self, image="ghcr.io/o/ias-gpu-worker:", health_error=None):
+        self.calls, self.image, self.health_error = [], image, health_error
+
+    def __call__(self, method, url, headers, body):
+        auth = {k.lower(): v for k, v in headers.items()}["authorization"]  # job API and admin API spellings
+        assert method == "GET" and body is None and auth == "Bearer fake-key-not-real"
+        self.calls.append(url)
+        if url.endswith("/health"):
+            if self.health_error:
+                raise self.health_error
+            return {"jobs": {"completed": 3, "failed": 0, "inProgress": 1, "inQueue": 2, "retried": 0},
+                    "workers": {"idle": 1, "initializing": 0, "ready": 1, "running": 1, "throttled": 0}}
+        if url.endswith("/serverless"):
+            return {"endpoints": [{"id": "fake-render-ep", "name": "ias-gpu-worker", "templateId": "t1"},
+                                  {"id": "fake-audio-ep", "name": "ias-audio-worker", "templateId": "t2"}]}
+        if url.endswith("/templates"):
+            return [{"id": "t1", "name": "ias-gpu-worker", "imageName": self.image + "render"},
+                    {"id": "t2", "name": "ias-audio-worker", "imageName": self.image + "audio"}]
+        raise AssertionError(url)
+
+
+def _git_fake(merge_rc: int):
+    def git(*args, cwd):
+        if args[0] == "log":
+            return subprocess.CompletedProcess(args, 0, "c0ffee" * 6 + "abcd\n", "")
+        if args[0] == "merge-base":
+            return subprocess.CompletedProcess(args, merge_rc, "", "")
+        raise AssertionError(args)
+    return git
+
+
+def _status_root(tmp_path) -> Path:
+    (tmp_path / ".github").mkdir(exist_ok=True)
+    for f in ("worker-code-paths.txt", "audio-worker-code-paths.txt"):
+        (tmp_path / ".github" / f).write_text("# code\nsrc/immersive_studio/render\n")
+    return tmp_path
+
+
+def _validate_status(res):
+    jsonschema.Draft202012Validator({"$defs": build_schema()["$defs"],
+                                     "$ref": "#/$defs/results/runpod.status"}).validate(res)
+
+
+def test_runpod_status_without_key_is_offline(tripwire):
+    http = FakeStatusHttp()
+    res = rps.runpod_status(env={}, http=http, root=None)
+    _validate_status(res)
+    assert res["key"] is False and http.calls == [] and tripwire.calls == []
+    for e in (res["render"], res["audio"]):
+        assert e["configured"] is False and e["health"]["status"] == "not_configured" and e["fresh"] is None
+    assert "RUNPOD_API_KEY" in res["render"]["health"]["error"]
+
+
+@pytest.mark.parametrize("rc,fresh", [(0, True), (1, False), (128, None)])
+def test_runpod_status_health_image_and_freshness(tmp_path, rc, fresh, tripwire):
+    env = {k: v for k, v in FAKE_ENV.items() if k != "IAS_DISABLE_QWEN_TTS"}
+
+    class Http(FakeStatusHttp):  # render image tagged with a commit, audio image with a moving tag
+        def __call__(self, method, url, headers, body):
+            r = super().__call__(method, url, headers, body)
+            if url.endswith("/templates"):
+                return [{"id": "t1", "imageName": "ghcr.io/o/ias-gpu-worker:ab12cd34"},
+                        {"id": "t2", "imageName": "ghcr.io/o/ias-audio-worker:latest"}]
+            return r
+    http = Http()
+    res = rps.runpod_status(env=env, http=http, git=_git_fake(rc), root=_status_root(tmp_path))
+    _validate_status(res)
+    r, a = res["render"], res["audio"]
+    assert res["key"] is True and r["configured"] and r["endpoint"] == "fake-render-ep"
+    assert r["health"] == {"status": "ok", "workers": {"idle": 1, "running": 1, "throttled": 0},
+                           "jobs": {"in_queue": 2, "in_progress": 1}, "error": None}
+    assert r["image"] == "ghcr.io/o/ias-gpu-worker:ab12cd34" and r["fresh"] is fresh and r["fresh_detail"]
+    assert a["image"].endswith(":latest") and a["fresh"] is None and "not a commit" in a["fresh_detail"]
+    # one read of each admin list for both endpoints, two /health reads; GET only, nothing else
+    assert sorted(u.rsplit("/", 1)[-1] for u in http.calls) == ["health", "health", "serverless", "templates"]
+    assert tripwire.calls == []
+
+
+def test_runpod_status_never_raises_and_masks_secrets(tmp_path):
+    env = {k: v for k, v in FAKE_ENV.items() if k != "IAS_DISABLE_QWEN_TTS"}
+    http = FakeStatusHttp(health_error=OSError("boom with fake-key-not-real inside"))
+    res = rps.runpod_status(env=env, http=http, git=_git_fake(0), root=None)
+    _validate_status(res)
+    for e in (res["render"], res["audio"]):
+        assert e["health"]["status"] == "error" and "fake-key-not-real" not in e["health"]["error"]
+        assert "***" in e["health"]["error"] and e["fresh"] is None
+        assert "not computed" in e["fresh_detail"]
+    # a commit tag but no git checkout of the engine: still null, never true by default
+    assert rps.freshness("ghcr.io/o/ias-gpu-worker:ab12cd34", "worker-code-paths.txt", None) == (
+        None, "engine not running from a git checkout of its sources: freshness not computed")
+
+    def broken(method, url, headers, body):
+        raise RuntimeError(f"down {sorted(headers.values())}")
+    res = rps.runpod_status(env=env, http=broken, root=None)
+    _validate_status(res)
+    assert "fake-key-not-real" not in json.dumps(res)
+    assert res["render"]["image"] is None and res["render"]["fresh"] is None
+
+
+def test_runpod_status_freshness_on_this_checkout():
+    """The real git rule of gpu-render.yml on this repository (the suite runs from a git checkout)."""
+    root = rps.engine_checkout()
+    assert root is not None and (root / ".github" / "worker-code-paths.txt").is_file()
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip()
+    first = subprocess.run(["git", "rev-list", "--max-parents=0", "HEAD"], cwd=root, capture_output=True,
+                           text=True).stdout.split()[0]
+    fresh, detail = rps.freshness(f"ghcr.io/o/ias-gpu-worker:{head}", "worker-code-paths.txt", root)
+    assert fresh is True and "contains" in detail
+    fresh, detail = rps.freshness(f"ghcr.io/o/ias-gpu-worker:{first}", "worker-code-paths.txt", root)
+    assert fresh is False and "predates" in detail
+    assert rps.freshness(f"ghcr.io/o/ias-gpu-worker:{'0' * 40}", "worker-code-paths.txt", root)[0] is None
+
+
+# --------------------------------------------------------------------------- contract
+def test_1_2_0_contract_is_preserved():
+    old = json.loads((ROOT / "schemas" / "serve-1.2.0.schema.json").read_text())["$defs"]
+    new = build_schema()["$defs"]
+    for m, spec in old["params"].items():
+        assert set(new["params"][m].get("required", [])) == set(spec.get("required", [])), m
+        for k, v in spec["properties"].items():
+            assert new["params"][m]["properties"][k] == v, (m, k)
+    for group in ("results", "events"):
+        for name, spec in old[group].items():
+            assert set(spec["properties"]) <= set(new[group][name]["properties"]), name
+            assert set(spec.get("required", [])) <= set(new[group][name].get("required", [])), name
+    assert set(old["results"]["run.status"]["properties"]["state"]["enum"]) <= set(RUN_STATES)
+    assert set(old["error_response"]["properties"]["error"]["properties"]["code"]["enum"]) <= set(ERROR_CODES)
+    assert set(old["request"]["properties"]["method"]["enum"]) <= set(METHODS)
+    assert set(old["event"]["properties"]["event"]["enum"]) <= set(EVENTS)
+    assert {"not_configured", "brief_not_approved"} <= set(ERROR_CODES) and "runpod.status" in METHODS
+    for name in ("1.0.0", "1.1.0", "1.2.0"):  # published contracts stay as they were
+        assert (ROOT / "schemas" / f"serve-{name}.schema.json").is_file()
+
+
+def test_bridge_1_3_end_to_end_without_key(serve):  # noqa: F811
+    s = serve(extra_env=DEAD_PROXY)
+    hello = s.call("hello")["result"]
+    assert hello["protocol"] == "1.3.0" and set(CAPABILITIES_1_2 + CAPABILITIES_1_3) <= set(hello["capabilities"])
+    st = s.call("runpod.status")["result"]
+    assert st["key"] is False and st["render"]["health"]["status"] == "not_configured"
+    est = s.call("estimate", {**FAST_RUN, "audio": "local"})["result"]
+    assert est["paid"] is False
+    err = s.call("run.start", {**FAST_RUN, "quality": "draft", "gpu": "runpod", "audio": "local"})["error"]
+    assert err["code"] == "not_configured"
+    assert s.call("estimate", {**FAST_RUN, "audio": "cloud"}, valid=False)["error"]["code"] == "invalid_params"
+    assert s.close() == 0  # every line matched the 1.3.0 schema
+
+
+def test_saturn_and_forest_ids_unchanged_through_the_bridge_config(tmp_path, monkeypatch):
+    server, started = _server(tmp_path, monkeypatch)
+    for brief in (FOREST, SATURN):
+        for audio in (None, "local"):
+            params = {"brief": str(brief), **({"audio": audio} if audio else {})}
+            assert server.run_start(params)["run_id"] == MAIN_RUN_IDS[(brief, None)]
+    server.pool.shutdown(wait=True)

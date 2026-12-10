@@ -35,6 +35,10 @@ class ProviderHub:
             raise ProviderError(f"{p!r} does not implement Provider")
         self._providers[p.id] = p
 
+    def unregister(self, provider_id: str) -> None:
+        """Remove a provider (no-op if absent): it can no longer be preferred, selected or called."""
+        self._providers.pop(provider_id, None)
+
     def all(self) -> list[Provider]:
         return list(self._providers.values())
 

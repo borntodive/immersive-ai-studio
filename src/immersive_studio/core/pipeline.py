@@ -89,6 +89,10 @@ class StudioConfig:
     # cumulative paid spend approved for this run id, all attempts included (None: no per-run cap);
     # not part of the run fingerprint
     approved_total_eur: float | None = None
+    # where voices and music are made: "local" never selects a paid remote audio engine (even when one is
+    # configured), "runpod" or None keep the rule above; not part of the run fingerprint (which engine
+    # made a clip is part of each audio stage key)
+    audio: str | None = None
 
 
 @dataclass
@@ -113,9 +117,15 @@ class Pipeline:
                                                           approved_run_eur=config.approved_total_eur))
         self.registry = registry or PluginRegistry(config.enabled_plugins).discover()
         self.hub = hub or ProviderHub(self.costs, config.provider_preferences)
+        if config.audio not in (None, "local", "runpod"):
+            raise ValueError(f"audio must be 'local' or 'runpod', got {config.audio!r}")
         if hub is None:
-            for p in [*default_providers(), *remote_audio_providers()]:
+            remote = [] if config.audio == "local" else remote_audio_providers()
+            for p in [*default_providers(), *remote]:
                 self.hub.register(p)
+        elif config.audio == "local":
+            for pid in REMOTE_AUDIO_IDS:  # never selectable, whatever the environment configures
+                self.hub.unregister(pid)
         for p in self.hub.all():  # content-addressed cache of paid audio, shared by every run of the workdir
             if hasattr(p, "set_cache_dir"):
                 p.set_cache_dir(self.cfg.workdir / "cache" / "audio")
@@ -166,7 +176,7 @@ class Pipeline:
     # ------------------------------------------------------------------ run
     def _fingerprint(self, prod: Production, allow_paid: bool | None = None) -> tuple[dict, str]:
         cfg_fp = {k: (str(v) if isinstance(v, Path) else v) for k, v in self.cfg.__dict__.items()
-                  if k not in ("workdir", "worker_mode", "external_spent_month_eur", "approved_total_eur")}
+                  if k not in ("workdir", "worker_mode", "external_spent_month_eur", "approved_total_eur", "audio")}
         if allow_paid is not None:
             cfg_fp["allow_paid"] = allow_paid
         # Remote engines are used only when configured, like optional local ones: which engine made a
@@ -331,6 +341,9 @@ class Pipeline:
         run_dir = self.cfg.workdir / "runs" / run_id
         run_dir.mkdir(parents=True, exist_ok=True)
         self.store.create_run(run_id, prod.id, cfg_fp)
+        for p in self.hub.all():  # paid remote jobs record which run submitted / re-attached them
+            if hasattr(p, "bind_run"):
+                p.bind_run(run_id)
         ctx = CallContext(run_id, prod.id, prod.budget_eur)
         report = QualityReport(id=f"qa-{run_id}", run_id=run_id)
 

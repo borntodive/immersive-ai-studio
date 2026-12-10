@@ -318,26 +318,19 @@ def test_preview_run_progress_outputs_and_protected_channel(serve, tmp_path):
     assert not any(b"NOISE" in line for line in s.raw)
 
 
-def test_paid_run_requires_fresh_approval(serve):
+def test_paid_run_without_runpod_configuration_is_refused_first(serve):
+    # 1.3.0: a paid run.start without key/endpoint is refused before the approval gate (1.2.0 answered
+    # approval_required, then the run blocked in its child); the approval flow itself, which needs a
+    # (fake) key, is exercised in-process in test_serve_1_3.py so that no request can reach RunPod
     s = serve()
-    err = s.call("run.start", PAID_RUN)["error"]
-    assert err["code"] == "approval_required" and err["data"]["backend"] == "runpod"
+    for approval in (None, {"approved_total_eur": 100.0}):
+        params = {**PAID_RUN, **({"approval": approval} if approval else {})}
+        err = s.call("run.start", params)["error"]
+        assert err["code"] == "not_configured", err
+        assert err["data"]["missing"] == {"render": ["RUNPOD_API_KEY", "IAS_RUNPOD_ENDPOINT"]}
     assert not (s.workdir / "runs").exists()  # refused before estimating, rendering or calling anything
-
-    err = s.call("run.start", {**PAID_RUN, "approval": {"approved_total_eur": 0.0}})["error"]
-    assert err["code"] == "approval_exceeded"
-    fresh = err["data"]["estimate"]["total_eur"]
-    assert fresh > 0 and err["data"]["estimate"]["paid"] is True
-
-    # approved at the fresh estimate: accepted; without RunPod credentials the backend is
-    # unavailable, so the pipeline blocks before any job is submitted (nothing is spent)
-    start = s.call("run.start", {**PAID_RUN, "approval": {"approved_total_eur": fresh}})["result"]
-    assert start["paid"] is True and start["estimate"]["total_eur"] == fresh
-    fin = s.wait_event(lambda e: e["event"] == "run.finished" and e["data"]["run_id"] == start["run_id"])["data"]
-    assert fin["outcome"] == "blocked" and "not available" in fin["message"]
-    with sqlite3.connect(s.workdir / "studio.db") as db:
-        spent = db.execute("SELECT COALESCE(SUM(actual),0) FROM costs").fetchone()[0]
-    assert spent == 0
+    assert not (s.workdir / "studio.db").exists() or not sqlite3.connect(s.workdir / "studio.db").execute(
+        "SELECT 1 FROM costs").fetchall()
     assert s.close() == 0
 
 
