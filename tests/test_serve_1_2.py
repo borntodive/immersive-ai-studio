@@ -443,6 +443,22 @@ def test_concurrent_estimate_and_run_start_never_lock_or_hang(serve, tmp_path): 
     assert s.close() == 0
 
 
+def test_store_survives_concurrent_first_open_and_writes(tmp_path):
+    """Bridge, estimate and run child open the same (possibly new) store at the same moment."""
+    code = ("import sys, time\nfrom immersive_studio.core.store import Store\n"
+            "s = Store(sys.argv[1])\n"
+            "for i in range(30):\n"
+            "    s.create_run(f'r{sys.argv[2]}-{i}', 'p', {})\n"
+            "    s.record_stage(f'r{sys.argv[2]}-{i}', 'st', 'h', 'done', {'i': i})\n")
+    for attempt in range(3):
+        db = tmp_path / f"a{attempt}" / "studio.db"
+        procs = [subprocess.Popen([sys.executable, "-c", code, str(db), str(k)], stderr=subprocess.PIPE)
+                 for k in range(8)]
+        errs = [p.communicate(timeout=120)[1].decode() for p in procs]
+        assert all(p.returncode == 0 for p in procs), [e for e in errs if e][:1]
+        assert len(Store(db).q("SELECT id FROM runs")) == 8 * 30
+
+
 def _manager_run(tmp_path, argv, events):
     rm = RunManager(lambda name, data: events.append((name, data)), poll_s=0.05, kill_grace_s=1.0)
     proc = subprocess.Popen(argv, start_new_session=True)

@@ -68,7 +68,7 @@ più rigenerato.
 | `run.status` | `run_id` | stato (`running`, `cancelling`, `passed`, `failed`, `blocked`, `cancelled`, `error`, `interrupted`, `unknown`), fasi, job, `log` |
 | `run.cancel` | `run_id` | `cancelled`, stato |
 | `run.outputs` | `run_id` | export, report QA (md/json), manifest, crediti |
-| `runs.list` | `production_id`, `workdir`, `limit` (predefinito 50) | `runs[]`, dal più recente (vedi sotto) |
+| `runs.list` | `production_id`, `workdir`, `limit` (facoltativo; senza limite se assente) | `runs[]`, dal più recente (vedi sotto) |
 | `run.archive` | `run_id`, `dest`, `workdir` | `{run_id, path}`: nuova cartella di versione |
 | `spend.month` | – | registro locale + billing RunPod (solo con `RUNPOD_API_KEY`, altrimenti `runpod_status: no_key`) |
 | `shutdown` | – | `{"ok": true}`, poi uscita |

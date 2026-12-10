@@ -361,7 +361,7 @@ class Server:
     def runs_list(self, p: dict) -> dict:
         workdir = self._workdir(p)
         handles = {rid: h for rid, h in self.runs.handles().items() if h.workdir == workdir}
-        return {"runs": list_runs(workdir, handles, p.get("production_id"), int(p.get("limit", DEFAULT_LIST_LIMIT)))}
+        return {"runs": list_runs(workdir, handles, p.get("production_id"), p.get("limit", DEFAULT_LIST_LIMIT))}
 
     def run_archive(self, p: dict) -> dict:
         from ..delivery.archive import archive_exports

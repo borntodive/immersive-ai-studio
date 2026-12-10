@@ -48,7 +48,7 @@ Emit = Callable[[str, dict[str, Any]], None]
 # a PNG modified less than this long ago may still be being written (Blender writes in place)
 FRAME_SETTLE_S = 2.0
 TEE_JOIN_S = 3.0
-DEFAULT_LIST_LIMIT = 50
+DEFAULT_LIST_LIMIT: int | None = None  # no limit unless the client sends one (spend sums need every run)
 _STAMP = re.compile(r"^(\d{8}-\d{6})(?:-\d+)?$")
 
 
@@ -546,7 +546,7 @@ def _backend(cfg: dict, jobs_backend: str | None) -> str | None:
 
 
 def list_runs(workdir: Path, handles: dict[str, RunHandle], production_id: str | None = None,
-              limit: int = DEFAULT_LIST_LIMIT) -> list[dict[str, Any]]:
+              limit: int | None = DEFAULT_LIST_LIMIT) -> list[dict[str, Any]]:
     """``runs.list`` rows, newest activity first. Read-only; a damaged run dir degrades to nulls."""
     store = _store(workdir)
     if store is None:
@@ -579,7 +579,7 @@ def list_runs(workdir: Path, handles: dict[str, RunHandle], production_id: str |
                         "finished": None, "quality": None, "backend": None, "deliveries": None, "exports": {},
                         "cost_eur": round(spent.get(rid, 0.0), 4), "archives": [], "_sort": created or 0.0})
     out.sort(key=lambda r: r.pop("_sort"), reverse=True)
-    return out[:limit]
+    return out if limit is None else out[:limit]
 
 
 def _run_row(workdir: Path, store: Store, h: RunHandle | None, rid: str, prod_id: str, cfg_text: str | None,
