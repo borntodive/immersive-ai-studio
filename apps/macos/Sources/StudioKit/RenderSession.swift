@@ -495,11 +495,17 @@ public final class RenderSession {
         readLog()
         let delay = center.delay
         logTask = Task { [weak self] in
-            while !Task.isCancelled {
-                do { try await delay(.seconds(1)) } catch { return }
-                self?.readLog()
+            while await Self.pause(delay) {
+                guard let self else { return }
+                self.readLog()
             }
         }
+    }
+
+    /// Waits one polling interval; false once the task is cancelled.
+    private nonisolated static func pause(_ delay: @Sendable (Duration) async throws -> Void) async -> Bool {
+        guard (try? await delay(.seconds(1))) != nil else { return false }
+        return !Task.isCancelled
     }
 
     private func readLog() {
