@@ -1,0 +1,157 @@
+/* Immersive AI Studio – testi dell'interfaccia (italiano). Le chiavi sono simboliche. */
+
+"app.title" = "Immersive AI Studio";
+"common.ok" = "OK";
+"common.cancel" = "Annulla";
+
+/* Menu e barra degli strumenti */
+"menu.newBrief" = "Nuovo brief…";
+"menu.addBrief" = "Aggiungi brief…";
+"menu.save" = "Salva";
+"toolbar.addBrief" = "Aggiungi brief…";
+"toolbar.newBrief" = "Nuovo brief";
+"toolbar.remove" = "Rimuovi dall'elenco";
+"toolbar.remove.help" = "Rimuovi il progetto dall'elenco (il file resta sul disco)";
+"toolbar.save" = "Salva";
+"toolbar.save.help" = "Salva il brief (⌘S)";
+
+/* Pannelli */
+"panel.addBrief.title" = "Aggiungi brief";
+"panel.addBrief.prompt" = "Aggiungi";
+"panel.newBrief.title" = "Nuovo brief";
+"panel.newBrief.prompt" = "Crea";
+"panel.newBrief.defaultName" = "nuovo-brief";
+"panel.engine.title" = "Scegli il motore";
+"panel.engine.message" = "Seleziona l'eseguibile ias del motore Immersive AI Studio.";
+"panel.engine.prompt" = "Usa questo motore";
+
+/* Barra laterale */
+"sidebar.section.projects" = "Progetti";
+"sidebar.empty.title" = "Nessun progetto";
+"sidebar.empty.message" = "Aggiungi un brief YAML esistente o creane uno nuovo.";
+"sidebar.remove" = "Rimuovi dall'elenco";
+"sidebar.revealInFinder" = "Mostra nel Finder";
+"project.unsaved" = "Modifiche non salvate";
+"project.status.missing" = "File mancante";
+"project.status.unknown" = "Non ancora validato";
+"project.status.unreadable" = "File illeggibile";
+
+/* Dettaglio */
+"detail.noSelection.title" = "Nessun brief selezionato";
+"detail.noSelection.message" = "Scegli un progetto nella barra laterale.";
+"detail.missing.title" = "File non trovato";
+"detail.missing.message %@" = "Il brief non è più in %@. È stato spostato o eliminato?";
+"detail.missing.remove" = "Rimuovi dall'elenco";
+"detail.missing.retry" = "Riprova";
+"detail.openFailed.title" = "Impossibile aprire il brief";
+"editor.openFailed.notUTF8" = "Il file non è testo UTF-8.";
+
+/* Editor */
+"editor.unsaved" = "Modifiche non salvate";
+"editor.subtitle.unsaved %@" = "%@ — modificato";
+"editor.yaml.accessibility" = "Testo YAML del brief";
+"conflict.title" = "Il file è cambiato sul disco";
+"conflict.message" = "Un altro programma ha modificato il brief. Le tue modifiche non sono state salvate.";
+"conflict.reload" = "Ricarica dal disco";
+"conflict.overwrite" = "Sovrascrivi";
+
+/* Modulo */
+"form.section.general" = "Generale";
+"form.section.plugins" = "Plugin";
+"form.section.deliveries" = "Formati di consegna";
+"form.section.voices" = "Voci";
+"form.section.music" = "Musica";
+"form.name" = "Nome";
+"form.language" = "Lingua";
+"form.mode" = "Modalità";
+"form.budget" = "Budget (EUR)";
+"form.fps" = "Fotogrammi al secondo";
+"form.notSet" = "Non impostato";
+"form.music.mood" = "Atmosfera";
+"form.music.gain" = "Volume";
+"form.plugins.none" = "Nessun plugin disponibile.";
+"form.plugins.needEngine" = "L'elenco dei plugin arriva dal motore: avvialo per sceglierli.";
+"form.plugins.notInstalled" = "Non installato nel motore";
+"form.voices.newRole" = "Nuovo ruolo";
+"form.voices.newVoice" = "Nuova voce";
+"form.voices.rolePrompt" = "ruolo (es. narrator)";
+"form.voices.voicePrompt" = "id della voce";
+"form.voices.add" = "Aggiungi la voce";
+"form.voices.remove %@" = "Rimuovi la voce di %@";
+"form.unavailable" = "Non modificabile dal modulo";
+"form.unavailable.help" = "Nel YAML questo campo ha una forma che il modulo non gestisce: modificalo nel testo.";
+"form.unparseable.title" = "YAML non valido";
+"form.unparseable.message" = "Il modulo è disattivato finché il testo non è YAML valido. Correggi il testo a destra.";
+"form.error.unparseable" = "Modifica non applicata: il testo non è YAML valido.";
+"form.error.unsupported" = "Modifica non applicata: il campo ha una forma non gestita dal modulo.";
+"form.error.invalidValue" = "Modifica non applicata: valore non valido.";
+"form.error.verification" = "Modifica non applicata: il testo non si rileggeva come previsto.";
+
+"mode.generative" = "Generativa";
+"mode.procedural" = "Procedurale";
+"mode.asset_based" = "Da asset";
+"mode.hybrid" = "Ibrida";
+
+"delivery.flat_2d" = "Flat 2D";
+"delivery.stereo_3d" = "Stereo 3D";
+"delivery.vr180" = "VR180";
+"delivery.vr360" = "VR360";
+"delivery.fulldome" = "Fulldome";
+"delivery.spatial_video" = "Video spaziale";
+"delivery.interactive" = "Interattivo";
+
+/* Problemi e stato */
+"issues.none" = "Nessun problema.";
+"issues.none.yet" = "Nessuna validazione ancora.";
+"issues.line %lld" = "riga %lld";
+"issues.severity.error" = "Errore";
+"issues.severity.warning" = "Avviso";
+"issues.severity.info" = "Informazione";
+"status.valid" = "Valido";
+"status.validating" = "Validazione in corso…";
+"status.engineUnavailable" = "Motore non disponibile: validazione sospesa";
+"status.validationFailed" = "Validazione non riuscita (motore non disponibile)";
+
+/* Motore */
+"engine.starting" = "Avvio del motore…";
+"engine.ready %@ %@" = "Motore %@ · protocollo %@";
+"engine.notFound.short" = "Motore non trovato";
+"engine.failed.short" = "Motore non avviato";
+"engine.notFound.title" = "Motore non trovato";
+"engine.notFound.message" = "L'app usa il motore Python tramite l'eseguibile ias. Lo cerca in quest'ordine:";
+"engine.notFound.order1" = "1. il percorso scelto nelle Impostazioni;";
+"engine.notFound.order2" = "2. la variabile d'ambiente IAS_ENGINE;";
+"engine.notFound.order3" = "3. l'ambiente gestito in ~/Library/Application Support/ImmersiveAIStudio;";
+"engine.notFound.order4" = "4. il PATH.";
+"engine.notFound.install" = "Installa il motore dal repository (per esempio: uv venv e poi uv pip install -e .) e indica qui il file ias, che si trova nella cartella bin dell'ambiente.";
+"engine.failed.title" = "Avvio del motore non riuscito";
+"engine.failed.message" = "Il motore è stato trovato ma non risponde come previsto. Dettagli:";
+"engine.editorStillWorks" = "L'editor dei brief funziona anche senza motore: la validazione riprende quando il motore è attivo.";
+"engine.banner.message" = "Puoi modificare il brief; la validazione riprende quando il motore è attivo.";
+"engine.chooseExecutable" = "Scegli eseguibile…";
+"engine.retry" = "Riprova";
+
+/* Impostazioni */
+"settings.engine.section" = "Motore";
+"settings.engine.configured" = "Percorso scelto";
+"settings.engine.automatic" = "Ricerca automatica";
+"settings.engine.inUse" = "Eseguibile in uso";
+"settings.engine.none" = "Nessuno";
+"settings.engine.version" = "Versione rilevata";
+"settings.engine.versionValue %@ %@" = "%@ (protocollo %@)";
+"settings.engine.useAutomatic" = "Usa la ricerca automatica";
+
+/* Avvisi */
+"alert.addFailed.title" = "Impossibile aggiungere il brief";
+"alert.createFailed.title" = "Impossibile creare il brief";
+"alert.removeFailed.title" = "Impossibile aggiornare l'elenco dei progetti";
+"alert.saveFailed.title" = "Impossibile salvare il brief";
+"alert.reloadFailed.title" = "Impossibile ricaricare il brief";
+"alert.settingsFailed.title" = "Impossibile salvare le impostazioni";
+"alert.removeUnsaved.title" = "Rimuovere il progetto dall'elenco?";
+"alert.removeUnsaved.message" = "Il brief ha modifiche non salvate, che andranno perse. Il file sul disco non viene eliminato.";
+"alert.removeUnsaved.remove" = "Rimuovi";
+"quit.unsaved.title" = "Ci sono modifiche non salvate";
+"quit.unsaved.message" = "Se esci ora, le modifiche ai brief non salvati andranno perse.";
+"quit.unsaved.cancel" = "Annulla";
+"quit.unsaved.quit" = "Esci senza salvare";

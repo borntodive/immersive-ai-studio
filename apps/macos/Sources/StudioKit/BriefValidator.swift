@@ -18,6 +18,8 @@ public final class BriefValidator {
     }
 
     public private(set) var state: State = .idle
+    /// The last result applied, kept while a newer validation runs (so the issue list does not flicker).
+    public private(set) var lastResult: BriefValidation?
     /// Called on the main actor with every applied result (used to update the project list).
     @ObservationIgnored public var onResult: ((BriefValidation) -> Void)?
 
@@ -79,6 +81,7 @@ public final class BriefValidator {
                 let result = try await service.validateBrief(text: text, plugins: nil)
                 guard rev == self.revision else { return }
                 self.state = .result(result)
+                self.lastResult = result
                 self.onResult?(result)
             } catch {
                 guard rev == self.revision else { return }

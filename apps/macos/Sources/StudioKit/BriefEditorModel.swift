@@ -75,6 +75,18 @@ public final class BriefEditorModel {
         return current != diskSnapshot
     }
 
+    /// Reacts to a change made outside the app: a clean editor reloads; a dirty one keeps the user's
+    /// text and raises `hasDiskConflict` (never overwritten silently). A deleted file is left alone:
+    /// saving recreates it.
+    public func syncWithDisk() {
+        guard FileManager.default.fileExists(atPath: fileURL.path), fileChangedOnDisk() else { return }
+        if isDirty {
+            hasDiskConflict = true
+        } else {
+            try? reloadFromDisk()
+        }
+    }
+
     /// Writes the text atomically. Refuses (`changedOnDisk`) if someone else changed the file since it
     /// was loaded, unless `overwrite` is true (an explicit user choice).
     public func save(overwrite: Bool = false) throws {

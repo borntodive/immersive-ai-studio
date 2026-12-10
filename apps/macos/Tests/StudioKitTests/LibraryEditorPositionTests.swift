@@ -155,6 +155,24 @@ import Testing
         #expect(try Data(contentsOf: url) == Data("\u{FEFF}# bom\r\nid: x\r\nname: b\r\n".utf8))
     }
 
+    @Test func syncWithDiskReloadsCleanAndFlagsDirty() throws {
+        let (editor, url, _) = try makeEditor("id: x\n")
+        try "id: outside\n".write(to: url, atomically: true, encoding: .utf8)
+        editor.syncWithDisk()
+        #expect(editor.text == "id: outside\n")
+        #expect(!editor.hasDiskConflict)
+
+        editor.text = "id: mine\n"
+        try "id: outside again\n".write(to: url, atomically: true, encoding: .utf8)
+        editor.syncWithDisk()
+        #expect(editor.text == "id: mine\n")
+        #expect(editor.hasDiskConflict)
+
+        try FileManager.default.removeItem(at: url)
+        try editor.save()
+        #expect(try String(contentsOf: url, encoding: .utf8) == "id: mine\n")
+    }
+
     @Test func nonUTF8IsRefused() throws {
         let dir = try temporaryDirectory()
         let url = dir.appendingPathComponent("latin1.yaml")
