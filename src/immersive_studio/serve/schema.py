@@ -21,7 +21,9 @@ from typing import Any
 from ..core.model import DeliveryFormat
 from ..render.quality import PROFILES
 
-PROTOCOL_VERSION = "1.0.0"
+# 1.1.0 (compatible addition): estimate breakdown voice/music/render, approval gate for any paid
+# component, approved amount enforced as a per-run cap in the engine
+PROTOCOL_VERSION = "1.1.0"
 
 METHODS = ["hello", "plugins.list", "brief.validate", "estimate", "run.start", "run.status", "run.cancel",
            "run.outputs", "spend.month", "shutdown"]
@@ -103,7 +105,10 @@ def _defs() -> dict[str, Any]:
         "estimate": {**_obj(run_opts), **_ONE_BRIEF},
         "run.start": {**_obj({**run_opts, "approval": _obj(
             {"approved_total_eur": {**_NUM, "minimum": 0,
-                                    "description": "estimate total (EUR) the user saw and approved"}},
+                                    "description": "estimate total_eur (EUR, new spend of this attempt) the user "
+                                                   "saw and approved; the engine caps the run at what earlier "
+                                                   "attempts already spent plus this amount (1 % + 0.01 EUR "
+                                                   "tolerance)"}},
             ["approved_total_eur"])}), **_ONE_BRIEF},
         "run.status": _obj(run_ref, ["run_id"]),
         "run.cancel": _obj(run_ref, ["run_id"]),
@@ -111,11 +116,22 @@ def _defs() -> dict[str, Any]:
         "spend.month": _obj({"workdir": _STR, "monthly_cap": {**_NUM, "minimum": 0}}),
         "shutdown": _obj({}),
     }
-    estimate = _obj({"backend": _STR, "paid": _BOOL, "quality": _STR, "frames": _INT, "fps": _INT,
-                     "deliveries": {"type": "object"}, "total_eur": _NUM, "month_spent_eur": _NUM,
+    component = _obj({"provider": _NSTR, "backend": _STR, "paid": _BOOL, "eur": {**_NUM, "minimum": 0},
+                      "gpu_seconds": _NUM, "calibrated": _BOOL},
+                     ["paid", "eur"], extra=True)
+    estimate = _obj({"backend": _STR, "paid": {**_BOOL, "description": "true if any component spends money"},
+                     "quality": _STR, "frames": _INT, "fps": _INT,
+                     "deliveries": {"type": "object"},
+                     "breakdown": _obj({"voice": component, "music": component, "render": component},
+                                       ["voice", "music", "render"]),
+                     "audio_uncalibrated": {**_BOOL, "description": "paid audio cost is a model, not yet "
+                                                                   "calibrated on a real paid job"},
+                     "total_eur": {**_NUM, "description": "sum of the paid components (voice + music + render)"},
+                     "run_spent_eur": {**_NUM, "description": "already settled by earlier attempts of this run"},
+                     "month_spent_eur": _NUM,
                      "monthly_cap_eur": _NUM, "production_budget_eur": _NUM, "within_caps": _BOOL},
-                    ["backend", "paid", "quality", "frames", "fps", "deliveries", "total_eur", "month_spent_eur",
-                     "monthly_cap_eur", "within_caps"], extra=True)
+                    ["backend", "paid", "quality", "frames", "fps", "deliveries", "breakdown", "audio_uncalibrated",
+                     "total_eur", "run_spent_eur", "month_spent_eur", "monthly_cap_eur", "within_caps"], extra=True)
     results = {
         "hello": _obj({"protocol": _STR, "engine": _STR, "capabilities": {"type": "array", "items": _STR},
                        "methods": {"type": "array", "items": {"enum": METHODS}},

@@ -1,11 +1,17 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
 
 from immersive_studio.core.brief import load_brief
 from immersive_studio.core.pipeline import Pipeline, StudioConfig
+
+# No test may read real RunPod credentials or reach a real endpoint: paid providers stay unconfigured
+# unless a test injects a fake transport explicitly (done at import, before any session fixture runs).
+for _var in ("RUNPOD_API_KEY", "IAS_RUNPOD_ENDPOINT", "IAS_RUNPOD_AUDIO_ENDPOINT"):
+    os.environ.pop(_var, None)
 
 ROOT = Path(__file__).resolve().parents[1]
 SATURN = ROOT / "productions" / "saturn.yaml"
