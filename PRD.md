@@ -166,8 +166,8 @@ worker (~40 min, gratis) prima di un job a pagamento.
 | T2 | Ponte `ias serve` + schema e test del contratto | completato (PR #25) | no |
 | T3a | Audio a pagamento, lato motore: client job RunPod condiviso con il render, provider remoti voce e musica, saldo per ID del job remoto anche nell'hub, cache audio per contenuto, stima divisa per voce/musica/render, tetto di spesa approvato per run, ponte 1.1.0 | completato (PR #28; test di contratto client↔worker in PR #29) | sì (tocca `render/runpod.py`) |
 | T3b | Audio a pagamento, lato worker: handler `voice_design`/`tts`/`music`, immagine `ias-audio-worker` con pesi inclusi a revisione fissata, workflow con sola build sui PR e deploy manuale, endpoint dedicato | completato (PR #27); deploy e provino reale in attesa dell'ok di Andrea | immagine audio nuova |
-| T4a | Pacchetto SwiftPM `apps/macos/`, client del ponte `ias serve` (processo figlio, JSON-lines, eventi, versione del protocollo), ricerca del motore, test contro il motore reale, job CI macOS | completato (PR #30, da unire) | no |
-| T4b | Schermata Progetti ed Editor brief (form + YAML affiancati, validazione live via ponte) | completato (PR #31, da unire) | no |
+| T4a | Pacchetto SwiftPM `apps/macos/`, client del ponte `ias serve` (processo figlio, JSON-lines, eventi, versione del protocollo), ricerca del motore, test contro il motore reale, job CI macOS | completato (PR #30) | no |
+| T4b | Schermata Progetti ed Editor brief (form + YAML affiancati, validazione live via ponte) | completato (PR #31) | no |
 | T5 | Render dall'app: preview, draft locale Metal con progresso per frame e annullamento (callback di fase e di frame nella pipeline, annullamento del job RunPod remoto), `archive_exports` collegato a CLI e ponte, player, report QA | da fare | sì |
 | T6 | RunPod nell'app: Keychain, stima calibrata, "Approva e spendi", spesa reale, freschezza immagine | da fare | no |
 | T7 | Provini voce/musica e rigenerazione della singola battuta | da fare | no |
