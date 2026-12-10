@@ -127,6 +127,31 @@ private func helloReply(protocolVersion: String, engine: String = "fake") -> Str
     }
 }
 
+extension FakeEngineProcessTests {
+    @Test func childThatStopsReadingCannotBlockTimeoutsOrShutdown() async throws {
+        let folder = try makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // Answers hello, then never reads stdin again: big requests fill the pipe.
+        let script = try writeScript("""
+            read line
+            echo '\(helloReply(protocolVersion: "1.1.0"))'
+            exec sleep 3600
+            """, in: folder)
+        let client = BridgeClient(command: EngineCommand(executable: script), workdir: folder.appendingPathComponent("w"),
+                                  environment: minimalPath, parentEnvironment: [:], requestTimeout: .seconds(2),
+                                  shutdownGrace: .milliseconds(200))
+        let hello = try await client.start()
+        let big = String(repeating: "è", count: 512 * 1024) // 1 MiB of UTF-8, far beyond the pipe buffer
+        for _ in 0..<2 {
+            await #expect(throws: BridgeError.timeout(method: "brief.validate")) {
+                try await client.validateBrief(text: big, plugins: nil)
+            }
+        }
+        await client.shutdown()
+        #expect(processIsGone(Int32(hello.pid)))
+    }
+}
+
 @Suite struct EngineLocatorTests {
     @Test func childEnvironmentDropsOnlyRunPodVariables() {
         let parent = ["PATH": "/bin", "HOME": "/Users/x", "RUNPOD_API_KEY": "k", "IAS_RUNPOD_ENDPOINT": "e",

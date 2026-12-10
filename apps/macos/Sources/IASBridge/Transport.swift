@@ -99,7 +99,8 @@ final class TailBuffer: Sendable {
 final class ProcessTransport: BridgeTransport, @unchecked Sendable {
     // @unchecked Sendable: `Process` is not declared Sendable. It is fully configured in `init`
     // before `run()`; afterwards only `terminate()` and `processIdentifier` are used, which are
-    // safe from any thread. Every other piece of mutable state is behind `Mutex` or `OneShot`.
+    // safe from any thread. Every other piece of mutable state is behind `Mutex` or `OneShot`,
+    // and stdin is written only on `writeQueue`.
 
     static let stderrLimit = 8 * 1024
 
@@ -107,6 +108,7 @@ final class ProcessTransport: BridgeTransport, @unchecked Sendable {
     private let process: Process
     private let input: FileHandle
     private let inputClosed = Mutex(false)
+    private let writeQueue = DispatchQueue(label: "ImmersiveAIStudio.bridge.stdin")
     private let exitStatus = OneShot<Int32>()
     private let stderrClosed = OneShot<Bool>()
     private let stderrTail = TailBuffer(limit: ProcessTransport.stderrLimit)
@@ -174,20 +176,31 @@ final class ProcessTransport: BridgeTransport, @unchecked Sendable {
 
     var processIdentifier: Int32 { process.processIdentifier }
 
+    /// Queues the line and returns at once. Writes happen in order on a private serial queue, so
+    /// lines never interleave and a child that stops reading (full pipe) blocks only that queue,
+    /// never the caller: timeouts, cancellation and `terminate()` keep working, and killing the
+    /// child ends a stuck write with EPIPE.
     func send(_ line: Data) throws {
-        // The lock also serialises writes, so lines never interleave.
-        try inputClosed.withLock { closed in
-            guard !closed else { throw BridgeError.closed }
-            try input.write(contentsOf: line)
+        guard inputClosed.withLock({ !$0 }) else { throw BridgeError.closed }
+        let input = self.input
+        writeQueue.async {
+            do {
+                try input.write(contentsOf: line)
+            } catch {
+                bridgeLog.debug("request write failed: the engine's stdin is closed")
+            }
         }
     }
 
+    /// Closes stdin after the lines already queued.
     func closeInput() {
-        inputClosed.withLock { closed in
-            guard !closed else { return }
-            closed = true
-            try? input.close()
+        let first = inputClosed.withLock { closed -> Bool in
+            defer { closed = true }
+            return !closed
         }
+        guard first else { return }
+        let input = self.input
+        writeQueue.async { try? input.close() }
     }
 
     func terminate() {

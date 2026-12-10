@@ -186,8 +186,10 @@ public actor BridgeClient: EngineService {
         return try Self.decodeResult(line, method: method)
     }
 
-    /// Asks the server to exit, closes its stdin, waits, and stops it if it is still alive.
-    /// Fails every pending request with `.closed`. Idempotent; safe if the client never started.
+    /// Asks the server to exit, closes its stdin, waits (up to the shutdown grace), and stops it
+    /// with SIGTERM, then SIGKILL, if it is still alive. Requests still pending fail with
+    /// `.processExited` (the server ended) or `.closed`; every later call throws `.closed`.
+    /// Idempotent; safe if the client never started.
     public func shutdown() async {
         if let shutdownTask { return await shutdownTask.value }
         isShutDown = true
