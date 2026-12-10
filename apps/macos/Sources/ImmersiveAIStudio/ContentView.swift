@@ -50,7 +50,7 @@ struct DetailView: View {
                     Button(L("detail.missing.retry")) { model.select(id) }
                 }
             } else if let editor = model.editors[id] {
-                BriefEditorView(model: model, project: project, editor: editor)
+                ProjectDetailView(model: model, project: project, editor: editor)
                     .id(id)
             } else {
                 ContentUnavailableView {

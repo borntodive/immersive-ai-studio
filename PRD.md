@@ -168,8 +168,8 @@ worker (~40 min, gratis) prima di un job a pagamento.
 | T3b | Audio a pagamento, lato worker: handler `voice_design`/`tts`/`music`, immagine `ias-audio-worker` con pesi inclusi a revisione fissata, workflow con sola build sui PR e deploy manuale, endpoint dedicato | completato (PR #27); deploy e provino reale in attesa dell'ok di Andrea | immagine audio nuova |
 | T4a | Pacchetto SwiftPM `apps/macos/`, client del ponte `ias serve` (processo figlio, JSON-lines, eventi, versione del protocollo), ricerca del motore, test contro il motore reale, job CI macOS | completato (PR #30) | no |
 | T4b | Schermata Progetti ed Editor brief (form + YAML affiancati, validazione live via ponte) | completato (PR #31) | no |
-| T5a | Motore, ponte 1.2.0: elenco dei run (`runs.list`), archivio versionato degli export collegato a CLI e ponte, inizio di fase osservabile, log per run, ultimo fotogramma nel progresso, annullamento del job RunPod remoto | in corso | no (nessun file di `render/`) |
-| T5b | App: schermate Render (preview e draft locale, progresso, log, annullamento) e Output (player, report QA, crediti, versioni), colonne ultimo render e spesa nei Progetti | in corso | no |
+| T5a | Motore, ponte 1.2.0: elenco dei run (`runs.list`), archivio versionato degli export collegato a CLI e ponte, inizio di fase osservabile, log per run, ultimo fotogramma nel progresso, annullamento del job RunPod remoto | completato | no (nessun file di `render/`) |
+| T5b | App: schermate Render (preview e draft locale, progresso, log, annullamento) e Output (player, report QA, crediti, versioni), colonne ultimo render e spesa nei Progetti | completato | no |
 | T6 | RunPod nell'app: Keychain, stima calibrata, "Approva e spendi", spesa reale, freschezza immagine | da fare | no |
 | T7 | Provini voce/musica e rigenerazione della singola battuta | da fare | no |
 | T8 | VR e fulldome: anteprima navigabile; titoli di coda con crediti | da fare | da valutare |
@@ -279,6 +279,28 @@ Nessun campo nuovo entra nell'impronta del run: i `run_id` esistenti non cambian
 * Output: player per il flat 2D, report QA, crediti, cartella del run, versioni archiviate.
 * Cartella di supporto sostituibile con `IAS_SUPPORT_DIR`: le prove non toccano mai i dati veri in
   Application Support.
+
+#### T5 – esito (2026-12-10)
+
+Differenze rispetto alla tabella di progetto:
+- `run.status` risponde `interrupted` (o l'esito dell'ultimo risultato su disco) dove 1.1.0 diceva `unknown`.
+- L'esito dell'annullamento remoto arriva in `run.finished.remote`; la risposta di `run.cancel` resta immediata e invariata.
+- `run.archive` accetta anche `workdir` e può rispondere `run_active`; nuovo codice d'errore `not_archivable`.
+- `run.cancel.remote` è annunciata anche senza chiave RunPod (senza chiave non tocca nulla di remoto).
+- `estimate` e `run.start` sono eseguiti uno alla volta per cartella di lavoro; lo store aspetta fino a 30 s un altro scrittore.
+- Player dell'app: `AVPlayerView` di AppKit. Il `VideoPlayer` di SwiftUI fa cadere l'app costruita con SwiftPM.
+
+Verificato a schermo (cartella di supporto separata, motore 1.2.0): anteprima di Saturno fino al video nel player, controllo qualità e crediti; bozza Blender con avanzamento, ultimo fotogramma e tempo residuo; annullamento con conferma, nessun processo Blender residuo; ultimo render e stato nell'elenco Progetti; il motore esce alla chiusura dell'app.
+
+Limiti noti:
+- Annullamento remoto provato solo con trasporti finti: mai contro RunPod reale (prima prova in T6, con approvazione).
+- Alla chiusura il server aspetta 15 s per run; un annullamento remoto lento può finire dopo. I registri su disco tengono i conti giusti per il run successivo.
+- Un annullamento durante la copia in archivio segna come annullato un run già riuscito.
+- Un job RunPod il cui id non è ancora salvato su disco non può essere annullato.
+- **Da chiudere in T6, prima di accendere RunPod nell'app**: l'annullamento remoto agisce su ogni job audio `submitted` del registro condiviso della cartella di lavoro. L'app usa una sola cartella per tutti i progetti: annullare un run potrebbe fermare e addebitare un job pagato di un altro run interrotto, che andava riagganciato. Oggi è inerte (il motore parte senza chiave). Stessa scadenza per l'annullamento durante la copia in archivio.
+- Crash della lettura del log corretto spostando l'attesa in una funzione separata; causa di fondo nel runtime Swift non identificata.
+- CI di #33 gira con il motore 1.1.0 finché #32 non è unito: l'app contro 1.2.0 è provata solo in locale.
+- Non provati a schermo: archivio delle versioni dall'app, pannello Log aperto, conferma di chiusura con render attivo, Impostazioni (Blender/ffmpeg). L'audio del video non è stato ascoltato (la traccia AAC è presente nel file).
 
 ## 13. App macOS – decisioni
 

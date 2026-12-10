@@ -122,6 +122,8 @@ public enum BridgeError: Error, Sendable, Equatable {
     case timeout(method: String)
     /// The client was shut down.
     case closed
+    /// The server does not announce the capability this call needs (an older protocol).
+    case unsupported(capability: String)
 }
 
 /// What the app needs from the engine in T4. `BridgeClient` is the real implementation;

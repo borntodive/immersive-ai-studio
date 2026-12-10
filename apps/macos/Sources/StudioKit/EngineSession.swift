@@ -4,8 +4,19 @@ import Observation
 
 /// Where the app keeps its own files.
 public enum StudioPaths {
-    /// `~/Library/Application Support/ImmersiveAIStudio`.
+    /// Environment variable that replaces the support directory (tests, manual checks): the real
+    /// `~/Library/Application Support/ImmersiveAIStudio` is then never read or written.
+    public static let overrideVariable = "IAS_SUPPORT_DIR"
+
+    /// `IAS_SUPPORT_DIR` when set, else `~/Library/Application Support/ImmersiveAIStudio`.
     public static var supportDirectory: URL {
+        supportDirectory(environment: ProcessInfo.processInfo.environment)
+    }
+
+    public static func supportDirectory(environment: [String: String]) -> URL {
+        if let path = environment[overrideVariable], !path.isEmpty {
+            return URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
+        }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
         return base.appendingPathComponent("ImmersiveAIStudio", isDirectory: true)
@@ -16,9 +27,12 @@ public enum StudioPaths {
 public struct AppSettings: Codable, Sendable, Equatable {
     /// Path of the `ias` executable chosen by the user; nil means automatic search.
     public var enginePath: String?
+    /// Blender executable chosen by the user; nil means automatic detection.
+    public var blenderPath: String?
 
-    public init(enginePath: String? = nil) {
+    public init(enginePath: String? = nil, blenderPath: String? = nil) {
         self.enginePath = enginePath
+        self.blenderPath = blenderPath
     }
 
     public static func load(from url: URL) -> AppSettings {
@@ -39,29 +53,40 @@ public struct AppSettings: Codable, Sendable, Equatable {
 /// tests pass fakes.
 public struct EngineLauncher: Sendable {
     public var locate: @Sendable (_ configured: URL?) -> EngineCommand?
-    public var makeService: @Sendable (_ command: EngineCommand, _ workdir: URL) -> any EngineService
+    /// Creates the service for a command, work folder and child environment.
+    public var makeService: @Sendable (_ command: EngineCommand, _ workdir: URL, _ environment: [String: String])
+        -> any EngineService
     /// Starts the service and returns its `hello`.
     public var start: @Sendable (_ service: any EngineService) async throws -> HelloResult
+    /// Finds Blender from the configured path (nil = automatic).
+    public var locateBlender: @Sendable (_ configured: URL?) -> URL?
+    /// The app's own environment, the base of the child's.
+    public var parentEnvironment: @Sendable () -> [String: String]
 
     public init(locate: @escaping @Sendable (URL?) -> EngineCommand?,
-                makeService: @escaping @Sendable (EngineCommand, URL) -> any EngineService,
-                start: @escaping @Sendable (any EngineService) async throws -> HelloResult) {
+                makeService: @escaping @Sendable (EngineCommand, URL, [String: String]) -> any EngineService,
+                start: @escaping @Sendable (any EngineService) async throws -> HelloResult,
+                locateBlender: @escaping @Sendable (URL?) -> URL? = { _ in nil },
+                parentEnvironment: @escaping @Sendable () -> [String: String] = { ProcessInfo.processInfo.environment }) {
         self.locate = locate
         self.makeService = makeService
         self.start = start
+        self.locateBlender = locateBlender
+        self.parentEnvironment = parentEnvironment
     }
 
     public static let live = EngineLauncher(
         locate: { EngineLocator.locate(configured: $0) },
-        makeService: { command, workdir in
-            // The child never gets RunPod variables before T6 (no spend possible from the app).
-            BridgeClient(command: command, workdir: workdir,
-                         environment: EngineLocator.childEnvironment(from: ProcessInfo.processInfo.environment))
+        makeService: { command, workdir, environment in
+            // `environment` comes from `EngineEnvironment.build`: no RunPod variables before T6
+            // (no spend possible from the app), PATH with Homebrew, IAS_BLENDER.
+            BridgeClient(command: command, workdir: workdir, environment: environment)
         },
         start: { service in
             if let client = service as? BridgeClient { return try await client.start() }
             return try await service.hello()
-        })
+        },
+        locateBlender: { BlenderLocator.locate(configured: $0) })
 }
 
 /// The engine child process as seen by the app: located, started, ready or failed.
@@ -83,6 +108,18 @@ public final class EngineSession {
     public private(set) var settings: AppSettings
     /// The command of the running or last started engine.
     public private(set) var command: EngineCommand?
+    /// Capabilities announced by the running engine's `hello` (empty when not ready).
+    public private(set) var capabilities: Set<String> = []
+    /// Blender passed to the engine (`IAS_BLENDER`), nil when none was found.
+    public private(set) var blender: URL?
+    /// ffmpeg, ffprobe and Blender as the engine child sees them.
+    public private(set) var tools = ToolReport()
+    /// The environment given to the last started child (never logged: it may contain secrets from T6).
+    @ObservationIgnored public private(set) var childEnvironment: [String: String] = [:]
+    /// The running engine as a run service, only when `state` is `.ready`.
+    public var renderService: (any RenderService)? {
+        service as? any RenderService
+    }
     /// The running engine, only when `state` is `.ready`.
     public var service: (any EngineService)? {
         if case .ready = state { return current }
@@ -103,6 +140,7 @@ public final class EngineSession {
         self.supportDirectory = supportDirectory
         self.launcher = launcher
         self.settings = AppSettings.load(from: supportDirectory.appendingPathComponent("settings.json"))
+        refreshTools()
     }
 
     /// Locates and starts the engine. Any running engine is shut down first.
@@ -112,6 +150,8 @@ public final class EngineSession {
         await stopCurrent()
         guard gen == generation else { return }
         plugins = []
+        capabilities = []
+        refreshTools()
         let configured = settings.enginePath.map { URL(fileURLWithPath: $0) }
         guard let command = launcher.locate(configured) else {
             self.command = nil
@@ -126,7 +166,7 @@ public final class EngineSession {
             state = .failed(String(describing: error))
             return
         }
-        let service = launcher.makeService(command, workdir)
+        let service = launcher.makeService(command, workdir, childEnvironment)
         current = service
         do {
             let hello = try await launcher.start(service)
@@ -136,6 +176,7 @@ public final class EngineSession {
                 return
             }
             plugins = list
+            capabilities = Set(hello.capabilities)
             state = .ready(engine: hello.engine, protocolVersion: hello.protocolVersion)
             onReady?(service)
         } catch {
@@ -159,12 +200,34 @@ public final class EngineSession {
         await start()
     }
 
+    /// Stores the Blender path chosen by the user (nil = automatic detection). The child gets it
+    /// through `IAS_BLENDER`, so a running engine is restarted when `restart` is true.
+    public func setBlenderPath(_ url: URL?, restart: Bool = true) async throws {
+        var updated = settings
+        updated.blenderPath = url?.path
+        try updated.save(to: settingsURL)
+        settings = updated
+        if restart {
+            await start()
+        } else {
+            refreshTools()
+        }
+    }
+
+    /// Recomputes the child environment and the tool report (Blender, ffmpeg) from the settings.
+    public func refreshTools() {
+        blender = launcher.locateBlender(settings.blenderPath.map { URL(fileURLWithPath: $0) })
+        childEnvironment = EngineEnvironment.build(from: launcher.parentEnvironment(), blender: blender)
+        tools = ToolReport.check(environment: childEnvironment)
+    }
+
     /// Shuts the engine down (app quit). Safe to call more than once.
     public func shutdown() async {
         generation += 1
         await stopCurrent()
         state = .idle
         plugins = []
+        capabilities = []
     }
 
     private func stopCurrent() async {
@@ -192,6 +255,8 @@ public final class EngineSession {
             return "no answer to \(method)"
         case .closed:
             return "bridge closed"
+        case .unsupported(let capability):
+            return "the engine does not support \(capability)"
         }
     }
 }

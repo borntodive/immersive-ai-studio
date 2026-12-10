@@ -127,11 +127,59 @@ struct SettingsView: View {
                     Spacer()
                     Button(L("engine.retry")) { Task { await model.startEngine() } }
                 }
+                .disabled(model.hasActiveRun)
+            }
+            Section(L("settings.tools.section")) {
+                LabeledContent(L("settings.blender.configured")) {
+                    Text(model.engine.settings.blenderPath ?? L("settings.engine.automatic"))
+                        .textSelection(.enabled)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                }
+                LabeledContent(L("settings.blender.inUse")) {
+                    ToolStatus(url: model.engine.blender ?? model.engine.tools.blender,
+                               missing: L("settings.blender.missing"))
+                }
+                HStack {
+                    Button(L("settings.blender.choose")) {
+                        if let url = Panels.chooseBlender() { Task { await model.setBlenderPath(url) } }
+                    }
+                    Button(L("settings.engine.useAutomatic")) { Task { await model.setBlenderPath(nil) } }
+                        .disabled(model.engine.settings.blenderPath == nil)
+                }
+                .disabled(model.hasActiveRun)
+                LabeledContent(L("settings.ffmpeg")) {
+                    ToolStatus(url: model.engine.tools.ffmpeg, missing: L("settings.ffmpeg.missing"))
+                }
+                LabeledContent(L("settings.ffprobe")) {
+                    ToolStatus(url: model.engine.tools.ffprobe, missing: L("settings.ffmpeg.missing"))
+                }
+                if model.hasActiveRun {
+                    Text(L("settings.runActive")).font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
         .formStyle(.grouped)
         .frame(width: 560)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private struct ToolStatus: View {
+        let url: URL?
+        let missing: String
+
+        var body: some View {
+            if let url {
+                Label(url.path, systemImage: "checkmark.circle.fill")
+                    .labelStyle(.titleAndIcon)
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+            } else {
+                Label(missing, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }
+        }
     }
 
     private var versionText: String {

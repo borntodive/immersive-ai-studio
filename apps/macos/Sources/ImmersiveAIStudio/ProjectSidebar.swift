@@ -9,7 +9,9 @@ struct ProjectSidebar: View {
         List(selection: Binding(get: { model.selection }, set: { model.select($0) })) {
             Section(L("sidebar.section.projects")) {
                 ForEach(model.library.projects) { project in
-                    ProjectRow(project: project, isDirty: model.isDirty(project.id))
+                    ProjectRow(project: project, isDirty: model.isDirty(project.id),
+                               lastRun: model.productionID(of: project.id).flatMap { model.render.history.summaries[$0] },
+                               isRendering: model.render.activeRun?.projectID == project.id)
                         .tag(project.id)
                         .contextMenu {
                             Button(L("sidebar.revealInFinder")) {
@@ -54,6 +56,9 @@ struct ProjectSidebar: View {
 struct ProjectRow: View {
     let project: ProjectSummary
     let isDirty: Bool
+    /// From `runs.list` (engine 1.2.0); nil on older engines: nothing is shown then.
+    var lastRun: ProductionRunSummary?
+    var isRendering = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -74,11 +79,37 @@ struct ProjectRow: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                if isRendering {
+                    Label(L("project.rendering"), systemImage: "gearshape.2")
+                        .font(.caption)
+                        .foregroundStyle(.blue)
+                } else if let lastRun {
+                    Text(lastRunText(lastRun))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
             Spacer(minLength: 4)
             ValidationBadge(exists: project.exists, status: project.status)
         }
         .help(project.url.path)
+    }
+
+    private func lastRunText(_ run: ProductionRunSummary) -> String {
+        let state: String
+        switch run.lastState {
+        case .passed: state = L("render.outcome.passed")
+        case .failed: state = L("render.outcome.failed")
+        case .blocked: state = L("render.outcome.blocked")
+        case .cancelled: state = L("render.outcome.cancelled")
+        case .running, .cancelling: state = L("render.phase.running")
+        default: state = L("render.outcome.error")
+        }
+        var parts = [state]
+        if let date = run.lastDate { parts.append(date.formatted(date: .numeric, time: .shortened)) }
+        parts.append(L("project.spend \(Format.eur(run.spendEUR))"))
+        return parts.joined(separator: " · ")
     }
 }
 
