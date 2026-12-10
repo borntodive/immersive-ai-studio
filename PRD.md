@@ -146,7 +146,8 @@ Dettagli e alternative scartate in [ADR-0008](docs/adr/0008-app-macos.md).
 * **Ambiente Python**: creato dall'app con `uv` in
   `~/Library/Application Support/ImmersiveAIStudio` (solo il motore: nessun peso di modelli).
 * **Blender**: app installata (`IAS_BLENDER`, configurabile); Cycles Metal già rilevato dal runtime.
-* **RunPod**: endpoint serverless `ias-gpu-worker`; l'immagine worker include render, voce e musica.
+* **RunPod**: due endpoint serverless: `ias-gpu-worker` (render) e `ias-audio-worker` (voce e musica),
+  ciascuno con la propria immagine.
 * **Stima costi**: fattore di correzione calcolato dallo storico stimato/reale (tabella `costs` +
   billing API) al posto del margine fisso.
 * **Distribuzione**: build locale non firmata; firma e notarizzazione solo dopo l'ok di Andrea
@@ -163,8 +164,8 @@ worker (~40 min, gratis) prima di un job a pagamento.
 | T0 | PRD unico in radice + ADR-0008 | completato | no |
 | T1 | Sicurezza dei job pagati: ID job RunPod persistito per blocco, ri-aggancio, blocchi già su disco saltati, nessun ritentativo automatico a pagamento, costo parziale registrato, output versionati | completato (PR #26) | sì |
 | T2 | Ponte `ias serve` + schema e test del contratto | completato (PR #25) | no |
-| T3a | Audio a pagamento, lato motore: client job RunPod condiviso con il render, provider remoti voce e musica, saldo per ID del job remoto anche nell'hub, cache audio per contenuto, stima divisa per voce/musica/render, tetto di spesa approvato per run, ponte 1.1.0 | in corso | no |
-| T3b | Audio a pagamento, lato worker: handler `voice_design`/`tts`/`music`, immagine `ias-audio-worker` con pesi inclusi a revisione fissata, workflow con sola build sui PR e deploy manuale, endpoint dedicato | in corso | immagine audio nuova |
+| T3a | Audio a pagamento, lato motore: client job RunPod condiviso con il render, provider remoti voce e musica, saldo per ID del job remoto anche nell'hub, cache audio per contenuto, stima divisa per voce/musica/render, tetto di spesa approvato per run, ponte 1.1.0 | completato (PR #28; test di contratto client↔worker in PR #29) | sì (tocca `render/runpod.py`) |
+| T3b | Audio a pagamento, lato worker: handler `voice_design`/`tts`/`music`, immagine `ias-audio-worker` con pesi inclusi a revisione fissata, workflow con sola build sui PR e deploy manuale, endpoint dedicato | completato (PR #27); deploy e provino reale in attesa dell'ok di Andrea | immagine audio nuova |
 | T4 | App SwiftUI: Progetti ed Editor brief con validazione via ponte | da fare | no |
 | T5 | Render dall'app: preview, draft locale Metal con progresso per frame e annullamento (callback di fase e di frame nella pipeline, annullamento del job RunPod remoto), `archive_exports` collegato a CLI e ponte, player, report QA | da fare | sì |
 | T6 | RunPod nell'app: Keychain, stima calibrata, "Approva e spendi", spesa reale, freschezza immagine | da fare | no |
@@ -207,8 +208,9 @@ secondi di calcolo e versione del contratto.
 * La stima non chiama mai un fornitore a pagamento: usa le clip in cache o una durata stimata dal numero
   di parole, ed è divisa in voce, musica e render. La stima audio è marcata "non calibrata" finché non
   c'è un provino reale.
-* Tetto per run: l'importo approvato entra nel motore; nessuna prenotazione può portare la spesa del run
-  oltre quel tetto. Dopo la voce reale il numero di frame è noto: se il render non rientra più nel tetto
+* Tetto per run: l'importo approvato entra nel motore; nessun nuovo passo a pagamento parte se la sua
+  stima porta la spesa del run oltre quel tetto. Il tetto agisce sulle stime: il costo reale di un passo
+  già partito può superarla (render storico ≈ 1,3× la stima). Dopo la voce reale il numero di frame è noto: se il render non rientra più nel tetto
   il run si ferma prima del render e la voce pagata resta in cache.
 * Il ponte chiede l'approvazione per qualunque componente a pagamento, non solo per il render. Protocollo
   1.1.0 (aggiunta compatibile: stima con le tre voci).
@@ -228,15 +230,29 @@ freddo. Limite di dimensione dell'uscita via `/status`: non documentato, da qui 
 | 2026-12-09 | Il `run_id` resta deterministico (evita di ripagare); il versionamento avviene sugli output esportati. |
 | 2026-12-09 | T1: la spesa si salda per ID del job remoto (tabella `billed_jobs`), nella stessa transazione del ledger: ogni job RunPod è contato una volta sola tra errori e riprese. Un job a pagamento ha un solo tentativo per approvazione. Un job remoto fallito che riporta tempo è registrato a quel costo; uno in timeout a 0 EUR. |
 | 2026-12-09 | T2: protocollo `ias serve` 1.0.0; ogni run in un processo figlio; run a pagamento rifiutati senza `approval.approved_total_eur` (tolleranza 1 % + 0,01 EUR sulla stima ricalcolata). USD RunPod contati 1:1 come EUR. |
+| 2026-12-09 | T3: endpoint audio separato; pesi nell'immagine a revisione fissata (`docker/audio-worker/models.json`); un solo modello in memoria video alla volta; ACE-Step resta caldo tra i job; modello linguistico di ACE-Step escluso (non usato). Durata massima di un job audio 20 minuti. |
+| 2026-12-09 | T3: il tetto passato dal ponte al motore è cumulativo per `run_id`: spesa già saldata + importo approvato × 1,01 + 0,01 EUR. Un errore di un job audio remoto chiude il run come errore, con il costo registrato. I provider remoti non entrano nell'impronta del run: i `run_id` esistenti non cambiano. |
+| 2026-12-09 | T3: stima audio non calibrata: 0,0005 EUR/s con margine 2×, parametri modificabili via `IAS_*`. |
 | 2026-12-09 | Misura su M1 Pro: draft 960×540 con mappe reali ≈ 6,5 s/frame su Cycles Metal (Blender 5.3.0). |
 
 Limiti noti da chiudere nei task successivi:
+* Il tetto per run non interrompe un render in corso quando il costo reale supera la stima: controllo
+  tra un blocco e l'altro e stima calibrata in T6.
+* Worker audio mai eseguito su GPU: build completa dell'immagine (~27 GB), caricamento dei modelli
+  offline, memoria video su 24 GB, velocità, costo reale e ripetibilità a parità di seme si verificano
+  solo con il deploy manuale e un provino approvato.
+* Un job `tts` la cui uscita supera 8 MB è pagato e non restituisce nulla: il client divide in modo
+  prudente (150 s di parlato stimato per job) ma non ritenta da solo.
 * Il ponte non annulla un job RunPod già inviato (T5, ora possibile con l'ID persistito da T1).
-* Il controllo di approvazione del ponte copre solo il render: va esteso a voce e musica (T3a).
 * RunPod conserva il risultato di un job 30 minuti dopo il completamento: se il processo locale muore
   e riparte più tardi, quel blocco va ripagato. Mitigazione possibile in seguito: uscita su storage
   esterno (servizio in più, serve l'ok di Andrea).
 * `tests/test_worker_paths.py` fallisce se il percorso del repo contiene spazi (difetto del test).
+
+Costi del deploy audio (verificati sulla documentazione il 2026-12-09): archiviazione e traffico delle
+immagini su GHCR sono oggi gratuiti (GitHub avvisa un mese prima di cambiare). RunPod elenca il disco
+del container a circa 0,10 USD/GB/mese ma non dice se lo fattura con zero worker attivi: caso peggiore
+per 40 GB ≈ 4 USD/mese. Da controllare sulla fattura dopo il primo deploy.
 
 Domande aperte: posizione del file di riferimento `voce-italiana/saturno-voce-qwen.mp3` (non è in
 `main`); costo reale di voce e musica su RunPod (da misurare al primo provino, T3).
