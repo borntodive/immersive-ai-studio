@@ -1,10 +1,11 @@
 """Run child: executes one ``Pipeline.run`` in its own process (and process group).
 
 ``python -m immersive_studio.serve.child SPEC.json``. The server starts it with
-stdin from /dev/null and stdout/stderr on the server's stderr, so nothing here can
-reach the protocol channel. The outcome is written atomically to ``spec["result"]``
-as ``{"outcome", "result", "message", "issues"}`` (the server turns it into the
-``run.finished`` event). Running in a separate process makes cancellation real:
+stdin from /dev/null and stdout/stderr on a pipe that it copies to the run's log file
+and to its own stderr, so nothing here can reach the protocol channel. The outcome is
+written atomically to ``spec["result"]`` as ``{"outcome", "result", "message", "issues"}``
+(the server turns it into the ``run.finished`` event). With ``spec["archive"]`` a run
+that passed is also archived (``result.archive``), outside the pipeline configuration. Running in a separate process makes cancellation real:
 the server terminates the whole process group (ffmpeg, Blender, TTS included).
 """
 from __future__ import annotations
@@ -30,6 +31,22 @@ def _write(path: Path, payload: dict[str, Any]) -> None:
     os.replace(tmp, path)
 
 
+def archive_after_run(passed: bool, run_dir: Path, dest: str | Path) -> dict[str, Any]:
+    """Versioned copy of a finished run's exports (``ias run --archive``, ``run.start`` ``archive``).
+
+    Only a run that passed is archived. Never raises: an archive failure must not turn a succeeded
+    (possibly paid) run into an error, so it is reported in ``archive_error`` instead.
+    """
+    if not passed:
+        return {"archive": None, "archive_error": None}
+    from ..delivery.archive import archive_exports
+    try:
+        return {"archive": str(archive_exports(run_dir, dest)), "archive_error": None}
+    except Exception as exc:
+        logging.getLogger(__name__).warning("archive of %s failed: %s", run_dir, exc)
+        return {"archive": None, "archive_error": f"{type(exc).__name__}: {exc}"}
+
+
 def execute(spec: dict[str, Any]) -> dict[str, Any]:
     from ..core.brief import load_brief
     from ..core.costs import BudgetExceeded, PaidProviderNotAuthorized
@@ -44,6 +61,8 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
                    result={"run_id": res.run_id, "passed": res.report.passed, "exports": res.exports,
                            "costs": res.manifest["costs"], "report": str(res.run_dir / "quality_report.md")},
                    issues=[i.model_dump() for i in res.report.issues if i.severity != "info"])
+        if spec.get("archive"):  # outside the pipeline: never part of the config or the run id
+            out["result"].update(archive_after_run(res.report.passed, res.run_dir, spec["archive"]["dest"]))
     except PipelineBlocked as exc:
         out.update(outcome="blocked", message=str(exc),
                    issues=[i.model_dump() for i in exc.report.issues] if exc.report else [])

@@ -48,6 +48,9 @@ CREATE TABLE IF NOT EXISTS billed_jobs (
 """
 
 
+BUSY_TIMEOUT_S = 30.0
+
+
 def stable_hash(obj: Any) -> str:
     data = json.dumps(obj, sort_keys=True, default=str).encode()
     return hashlib.sha256(data).hexdigest()
@@ -66,9 +69,27 @@ class Store:
         self.path = str(path)
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
-        self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
-        self._db.execute("PRAGMA journal_mode=WAL")
-        self._db.executescript(SCHEMA)
+        # several processes share one store (bridge, run child, estimate): wait for a writer instead of
+        # failing with "database is locked"
+        self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None,
+                                   timeout=BUSY_TIMEOUT_S)
+        self._db.execute(f"PRAGMA busy_timeout={int(BUSY_TIMEOUT_S * 1000)}")
+        self._init_schema()
+
+    def _init_schema(self) -> None:
+        """WAL + tables, retried: switching the journal mode is refused (not waited for) while another
+        connection opens the same new database, so a few short retries cover concurrent first opens."""
+        deadline = time.monotonic() + BUSY_TIMEOUT_S
+        while True:
+            try:
+                if self._db.execute("PRAGMA journal_mode").fetchone()[0].lower() != "wal":
+                    self._db.execute("PRAGMA journal_mode=WAL")
+                self._db.executescript(SCHEMA)
+                return
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc) or time.monotonic() > deadline:
+                    raise
+                time.sleep(0.05)
 
     @contextmanager
     def tx(self) -> Iterator[sqlite3.Connection]:
@@ -114,6 +135,17 @@ class Store:
             )
             if status == "done" and out is not None:
                 db.execute("INSERT OR REPLACE INTO stage_cache VALUES (?,?,?)", (stage, input_hash, out))
+
+    def start_stage(self, run_id: str, stage: str, input_hash: str, started: float) -> None:
+        """Mark a computed stage as begun (``status='running'``, no ``finished``) so its start is observable.
+
+        The completion (:meth:`record_stage`) replaces the row; a process that dies mid-stage leaves
+        it ``running``, and readers decide from outside whether a process still owns it. Never feeds
+        ``stage_cache``.
+        """
+        with self.tx() as db:
+            db.execute("INSERT OR REPLACE INTO stages VALUES (?,?,?,?,?,?,?,?)",
+                       (run_id, stage, input_hash, "running", None, started, None, ""))
 
     def stages(self, run_id: str) -> list[dict]:
         rows = self.q("SELECT stage, status, input_hash, error FROM stages WHERE run_id=? ORDER BY started", (run_id,))

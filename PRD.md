@@ -1,6 +1,6 @@
 # PRD – Immersive AI Studio
 
-Versione 0.4 (app macOS, sezioni 9–13; progetto di T4). Data: 2026-12-10.
+Versione 0.5 (app macOS, sezioni 9–13; progetto di T5). Data: 2026-12-10.
 
 > Questo file è l'**unica fonte di verità** del progetto. Se un altro documento, piano o messaggio lo
 > contraddice, vale il PRD, oppure il PRD va aggiornato prima di procedere. Lo modifica solo il
@@ -168,13 +168,14 @@ worker (~40 min, gratis) prima di un job a pagamento.
 | T3b | Audio a pagamento, lato worker: handler `voice_design`/`tts`/`music`, immagine `ias-audio-worker` con pesi inclusi a revisione fissata, workflow con sola build sui PR e deploy manuale, endpoint dedicato | completato (PR #27); deploy e provino reale in attesa dell'ok di Andrea | immagine audio nuova |
 | T4a | Pacchetto SwiftPM `apps/macos/`, client del ponte `ias serve` (processo figlio, JSON-lines, eventi, versione del protocollo), ricerca del motore, test contro il motore reale, job CI macOS | completato (PR #30) | no |
 | T4b | Schermata Progetti ed Editor brief (form + YAML affiancati, validazione live via ponte) | completato (PR #31) | no |
-| T5 | Render dall'app: preview, draft locale Metal con progresso per frame e annullamento (callback di fase e di frame nella pipeline, annullamento del job RunPod remoto), `archive_exports` collegato a CLI e ponte, player, report QA | da fare | sì |
+| T5a | Motore, ponte 1.2.0: elenco dei run (`runs.list`), archivio versionato degli export collegato a CLI e ponte, inizio di fase osservabile, log per run, ultimo fotogramma nel progresso, annullamento del job RunPod remoto | in corso | no (nessun file di `render/`) |
+| T5b | App: schermate Render (preview e draft locale, progresso, log, annullamento) e Output (player, report QA, crediti, versioni), colonne ultimo render e spesa nei Progetti | in corso | no |
 | T6 | RunPod nell'app: Keychain, stima calibrata, "Approva e spendi", spesa reale, freschezza immagine | da fare | no |
 | T7 | Provini voce/musica e rigenerazione della singola battuta | da fare | no |
 | T8 | VR e fulldome: anteprima navigabile; titoli di coda con crediti | da fare | da valutare |
 | T9 | Packaging (solo dopo l'ok di Andrea sui costi di firma) | da fare | no |
 
-Ordine: T1 e T2 in parallelo (file distinti) → T3 → T4a → T4b → T5 → T6 → T7 → T8 → T9.
+Ordine: T1 e T2 in parallelo (file distinti) → T3 → T4a → T4b → T5a ∥ T5b → T6 → T7 → T8 → T9.
 
 ### T3 – progetto (2026-12-09)
 
@@ -246,6 +247,39 @@ ponte: l'app non legge mai lo store SQLite del motore.
 le istruzioni. La creazione automatica dell'ambiente con `uv` passa a T9 (packaging). Fino a T6 il
 processo figlio parte senza `RUNPOD_API_KEY` e senza variabili `IAS_RUNPOD_*`: da T4 nessuna spesa è possibile.
 
+### T5 – progetto (2026-12-10)
+
+**Prova fatta prima di progettare** (draft locale di Saturno 240×134, 1 fps, Blender 5.3 su M1 Pro, tramite
+`ias serve`): i fotogrammi avanzano durante il render (il ponte conta i PNG su disco), dopo `run.cancel`
+non restano processi Blender o ffmpeg, il run rilanciato completa, il video è H.264 + AAC. Quindi il
+backend Blender **non** viene riscritto e nessun file di `render/` cambia: T5 non richiede rebuild del worker.
+
+**Ponte 1.2.0** (aggiunte compatibili, ognuna annunciata da una capacità in `hello`):
+
+| Capacità | Aggiunta |
+|---|---|
+| `runs.list` | metodo `runs.list` `{production_id?, workdir?, limit?}` → `{runs: [{run_id, production_id, state, started, finished, quality, backend, deliveries, exports, cost_eur, archives: [{path, created}]}]}`, dal più recente |
+| `run.archive` | metodo `run.archive` `{run_id, dest?}` → `{run_id, path}`: copia versionata con `archive_exports`, mai sovrascritta; `run.start` accetta `archive: true` (archivio automatico a run riuscito, percorso in `run.finished.result.archive`). Destinazione predefinita `<workdir>/exports`. Anche `ias run --archive [DIR]` |
+| `run.stage.started` | evento `run.stage` con `status: "started"` all'inizio di ogni fase calcolata |
+| `run.log` | `run.start` e `run.status` riportano `log`: file di testo con l'uscita del processo del run |
+| `run.job.latest_frame` | `run.job` riporta `latest_frame`: percorso dell'ultimo PNG scritto |
+| `run.cancel.remote` | `run.cancel` annulla anche il job RunPod in corso (ID già persistito da T1) e ne registra il costo parziale; un job remoto annullato non viene mai rimesso in coda |
+
+Nessun campo nuovo entra nell'impronta del run: i `run_id` esistenti non cambiano (test dedicato).
+
+**App.**
+* Render: qualità preview o draft, sempre in locale; RunPod e cinematic visibili ma disattivati fino a T6;
+  `approval` non viene mai inviato. Formato predefinito `flat_2d`, `deliveries` sempre esplicito.
+* Il motore cerca ffmpeg e Blender nel `PATH`: lanciata dal Finder l'app non eredita quello della shell,
+  quindi aggiunge `/opt/homebrew/bin` e `/usr/local/bin` e passa `IAS_BLENDER` (Blender.app rilevato o
+  scelto nelle impostazioni). Se ffmpeg o Blender mancano, avviso prima di partire.
+* Un run alla volta. Chiudere l'app annulla il run: conferma prima di uscire; il Mac resta sveglio
+  durante un run.
+* Un solo lettore degli eventi del ponte, che li distribuisce alle schermate.
+* Output: player per il flat 2D, report QA, crediti, cartella del run, versioni archiviate.
+* Cartella di supporto sostituibile con `IAS_SUPPORT_DIR`: le prove non toccano mai i dati veri in
+  Application Support.
+
 ## 13. App macOS – decisioni
 
 | Data | Decisione |
@@ -260,6 +294,7 @@ processo figlio parte senza `RUNPOD_API_KEY` e senza variabili `IAS_RUNPOD_*`: d
 | 2026-12-09 | T3: stima audio non calibrata: 0,0005 EUR/s con margine 2×, parametri modificabili via `IAS_*`. |
 | 2026-12-10 | T4: YAML come fonte di verità del brief, form come vista con modifiche mirate del testo; Yams 6.3.0 (MIT) solo in lettura; bootstrap `uv` dell'ambiente rinviato a T9; colonne "ultimo render" e "spesa" dei Progetti rinviate a T5. |
 | 2026-12-10 | T4: editor YAML basato su `NSTextView` (sostituzioni automatiche di virgolette e trattini disattivate, posizionamento del cursore per riga). Un client del ponte guida un solo processo; per riprovare dopo un errore se ne crea uno nuovo. Senza `IAS_ENGINE` i test di contratto Swift falliscono, non vengono saltati. |
+| 2026-12-10 | T5: backend Blender invariato (progresso e annullamento già garantiti dal ponte, verificato con una prova reale); T5 diviso in T5a (motore) e T5b (app); RunPod dall'app resta spento fino a T6. |
 | 2026-12-09 | Misura su M1 Pro: draft 960×540 con mappe reali ≈ 6,5 s/frame su Cycles Metal (Blender 5.3.0). |
 
 Limiti noti da chiudere nei task successivi:
