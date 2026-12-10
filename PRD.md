@@ -345,19 +345,22 @@ Differenze rispetto al progetto:
 - L'app invia `audio` solo se il motore annuncia `run.audio` (un motore 1.2.0 rifiuta parametri sconosciuti; senza quella capacità la chiave non gli viene passata, quindi l'audio è comunque locale).
 - Chiave al motore in due tempi: avvio senza chiave, lettura di `hello`, riavvio con chiave ed endpoint solo se c'è `run.audio`.
 - Il pulsante "Approva e spendi" richiede anche `ledger.owner` e che il totale stia nel residuo del mese.
+- **Bug trovato in verifica e corretto**: voce gratuita e voce pagata scrivevano negli stessi file (`audio/voice/`); dopo gratis → RunPod → gratis il video gratuito conteneva audio pagato. Ora ogni motore audio ha la sua cartella (`audio/voice-<motore>/`, `audio/music-<motore>/`) e le fasi voce, musica e mix riusano un file solo se la sua impronta sha256 coincide. `run_id` e chiavi di fase invariati; il mix dei run esistenti viene rifatto una volta, gratis.
+- Un errore nell'invio di un evento non chiude più un run senza annullamento remoto.
+- Causa del crash della lettura del log (T5) trovata: chiusura come argomento predefinito di `delay` in `RenderCenter.init` e `BriefValidator.init` (Swift 6.3.3). Corretta in entrambi.
 - L'approvazione è legata allo SHA-256 del brief salvato (ricalcolato al clic), alle opzioni e all'avvio del motore.
 
 Verificato: 152 test Swift contro motore 1.2.0 e 1.3.0; suite del motore; percorso dei soldi di T6a riletto dal coordinatore; avvio dell'app con motore finto e chiave finta (due tempi osservati, chiave presente solo nel file segreto della cartella di prova).
 
 **Non verificato**:
 - Nessuna schermata di T6 vista a schermo (foglio di approvazione, Impostazioni RunPod, annullamento a pagamento).
-- Keychain vero mai esercitato (prove solo con deposito su file).
+- Keychain: provato solo il giro aggiungi/leggi/sostituisci/cancella con un servizio di test; la voce vera dell'app mai esercitata.
 - Nulla contro RunPod reale: annullamento remoto, `runpod.status` (forma di `/health` dedotta), proprietà dei job, fatturazione.
 
 Limiti noti:
-- Stesso `run_id` con audio a pagamento e poi locale: il secondo run riusa le clip pagate (nessun costo, voce non locale).
+- Cambiare audio (gratis ↔ RunPod) cambia la durata delle battute: il render va rifatto. La stima lo prezza per intero, quindi l'approvazione lo copre.
 - Il saldo di job audio già fatturati di un run morto può essere attribuito al run successivo (contato una volta sola).
-- Uscendo con un run a pagamento attivo l'app si chiude entro 10 s; il motore termina da solo l'annullamento remoto (fino a ~109 s). Riaprire subito l'app in quella finestra non è stato provato.
+- Uscita con run a pagamento: l'app invia l'annullamento e aspetta `run.finished` fino a 120 s (schermata "Chiusura in corso"), poi ferma il motore. Allo scadere esce comunque: il motore, rimasto solo, completa annullamento e saldo anche con i canali chiusi (provato con processo reale e trasporto finto). Il dialogo dice che il job può essere ancora in corso e verrà riagganciato. La schermata di chiusura non è stata vista a schermo.
 - Nessun workflow impone la freschezza dell'immagine audio.
 
 ## 13. App macOS – decisioni
