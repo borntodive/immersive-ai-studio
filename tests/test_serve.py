@@ -353,7 +353,11 @@ def test_cancel_stops_the_run_and_rerun_passes(serve):
     assert fin["outcome"] == "cancelled"
     assert _group_gone(pid), "run process group still alive after cancel"
     assert not [j for j in _jobs(s.workdir, rid) if j[1] in ("running", "queued")]
-    assert s.call("run.status", {"run_id": rid})["result"]["state"] == "cancelled"
+    status = s.call("run.status", {"run_id": rid})["result"]
+    assert status["state"] == "cancelled"
+    assert not [st for st in status["stages"] if st["status"] == "running"]  # 1.2.0: none left "running"
+    assert fin["remote"] is None  # free run: nothing remote
+    assert [r["state"] for r in s.call("runs.list", {})["result"]["runs"] if r["run_id"] == rid] == ["cancelled"]
     assert s.call("run.cancel", {"run_id": rid})["result"]["cancelled"] is False
 
     s.events.clear()

@@ -23,16 +23,23 @@ from ..render.quality import PROFILES
 
 # 1.1.0 (compatible addition): estimate breakdown voice/music/render, approval gate for any paid
 # component, approved amount enforced as a per-run cap in the engine
-PROTOCOL_VERSION = "1.1.0"
+# 1.2.0 (compatible addition): runs.list, run.archive (+ run.start archive), run.stage "started",
+# per-run log file, latest_frame of render jobs, remote cancel of paid RunPod jobs
+PROTOCOL_VERSION = "1.2.0"
+# announced in hello.capabilities, one per 1.2.0 addition
+CAPABILITIES_1_2 = ["runs.list", "run.archive", "run.stage.started", "run.log", "run.job.latest_frame",
+                    "run.cancel.remote"]
 
 METHODS = ["hello", "plugins.list", "brief.validate", "estimate", "run.start", "run.status", "run.cancel",
-           "run.outputs", "spend.month", "shutdown"]
+           "run.outputs", "spend.month", "shutdown", "runs.list", "run.archive"]
 EVENTS = ["server.ready", "run.stage", "run.job", "run.finished"]
 ERROR_CODES = ["parse_error", "invalid_request", "method_not_found", "invalid_params", "internal_error",
                "brief_invalid", "plugin_error", "approval_required", "approval_exceeded", "over_budget",
-               "billing_unavailable", "run_active", "run_not_found"]
+               "billing_unavailable", "run_active", "run_not_found", "not_archivable"]
 RUN_OUTCOMES = ["passed", "failed", "blocked", "cancelled", "error"]
-RUN_STATES = ["running", "cancelling", *RUN_OUTCOMES, "unknown"]
+# interrupted (1.2.0): the store says running but no live process of this server owns the run
+RUN_STATES = ["running", "cancelling", *RUN_OUTCOMES, "interrupted", "unknown"]
+STAGE_EVENTS = ["started", "computed", "cached", "failed"]
 
 _STR = {"type": "string"}
 _NUM = {"type": "number"}
@@ -88,15 +95,45 @@ def _defs() -> dict[str, Any]:
                           "origin": _STR, "subject": _STR}, ["severity", "code", "message"], extra=True)
     run_payload = _obj({"run_id": _STR, "passed": _BOOL, "exports": {"type": "object",
                                                                      "additionalProperties": _STR},
-                        "costs": {"type": "object"}, "report": _STR},
+                        "costs": {"type": "object"}, "report": _STR,
+                        "archive": {**_NSTR, "description": "1.2.0, with run.start archive: version folder of "
+                                                            "the archived exports (null: not archived)"},
+                        "archive_error": {**_NSTR, "description": "1.2.0: why archiving failed (the run keeps "
+                                                                  "its outcome)"}},
                        ["run_id", "passed", "exports", "costs", "report"], extra=True)
-    stage = _obj({"stage": _STR, "status": _STR, "started": {"type": ["number", "null"]},
+    stage = _obj({"stage": _STR,
+                  "status": {**_STR, "description": "done, failed, running (a live run is computing it) or "
+                                                    "interrupted (its process is gone)"},
+                  "started": {"type": ["number", "null"]},
                   "finished": {"type": ["number", "null"]}, "error": _NSTR},
                  ["stage", "status", "started", "finished", "error"])
     job = _obj({"job_id": _STR, "kind": _STR, "backend": _STR, "status": _STR, "attempts": _INT,
-                "frames_done": _INT, "frames_total": _INT, "error": _NSTR},
-               ["job_id", "kind", "backend", "status", "attempts", "frames_done", "frames_total", "error"])
+                "frames_done": _INT, "frames_total": _INT, "error": _NSTR,
+                "latest_frame": {**_NSTR, "description": "1.2.0: absolute path of the most recent complete PNG "
+                                                         "of the job (null if none)"}},
+               ["job_id", "kind", "backend", "status", "attempts", "frames_done", "frames_total", "error",
+                "latest_frame"])
     run_ref = {"run_id": _STR, "workdir": _STR}
+    _TS = {"type": ["number", "null"], "description": "epoch seconds"}
+    run_summary = _obj({
+        "run_id": _STR, "production_id": _NSTR, "state": {"enum": RUN_STATES},
+        "started": {**_TS, "description": "epoch seconds: start of the latest attempt known"},
+        "finished": {**_TS, "description": "epoch seconds: end of the latest attempt (null while running "
+                                           "or when unknown)"},
+        "quality": _NSTR, "backend": _NSTR,
+        "deliveries": {"type": ["array", "null"], "items": _STR},
+        "exports": {"type": "object", "additionalProperties": _STR,
+                    "description": "format -> absolute path, only files that exist"},
+        "cost_eur": {**_NUM, "description": "committed spend of the run (ledger), all attempts"},
+        "archives": {"type": "array", "items": _obj({"path": _STR, "created": _TS}, ["path", "created"])}},
+        ["run_id", "production_id", "state", "started", "finished", "quality", "backend", "deliveries", "exports",
+         "cost_eur", "archives"])
+    remote_job = _obj({"kind": _STR, "remote_id": _NSTR, "status": _STR, "billed_ms": _INT, "cost_eur": _NUM,
+                       "error": _STR}, ["kind", "remote_id"])
+    remote = _obj({"cancelled": {"type": "array", "items": remote_job},
+                   "not_cancelled": {"type": "array", "items": remote_job},
+                   "settled_eur": {**_NUM, "description": "newly committed to the ledger by the cancel"}},
+                  ["cancelled", "not_cancelled", "settled_eur"])
 
     params = {
         "hello": _obj({"client": _STR}),
@@ -109,12 +146,19 @@ def _defs() -> dict[str, Any]:
                                                    "saw and approved; the engine caps the run at what earlier "
                                                    "attempts already spent plus this amount (1 % + 0.01 EUR "
                                                    "tolerance)"}},
-            ["approved_total_eur"])}), **_ONE_BRIEF},
+            ["approved_total_eur"]),
+            "archive": {**_BOOL, "description": "1.2.0: archive the exports of a run that passed "
+                                                "(run.finished.result.archive); not part of the run id"},
+            "archive_dir": {**_STR, "description": "1.2.0: archive root (default <workdir>/exports)"}}),
+            **_ONE_BRIEF},
         "run.status": _obj(run_ref, ["run_id"]),
         "run.cancel": _obj(run_ref, ["run_id"]),
         "run.outputs": _obj(run_ref, ["run_id"]),
         "spend.month": _obj({"workdir": _STR, "monthly_cap": {**_NUM, "minimum": 0}}),
         "shutdown": _obj({}),
+        "runs.list": _obj({"production_id": _STR, "workdir": _STR, "limit": {**_INT, "minimum": 1}}),
+        "run.archive": _obj({**run_ref, "dest": {**_STR, "description": "archive root (default "
+                                                                        "<workdir>/exports)"}}, ["run_id"]),
     }
     component = _obj({"provider": _NSTR, "backend": _STR, "paid": _BOOL, "eur": {**_NUM, "minimum": 0},
                       "gpu_seconds": _NUM, "calibrated": _BOOL},
@@ -146,13 +190,15 @@ def _defs() -> dict[str, Any]:
                                ["valid", "production_id", "issues"]),
         "estimate": estimate,
         "run.start": _obj({"run_id": _STR, "workdir": _STR, "run_dir": _STR, "state": {"const": "running"},
-                           "paid": _BOOL, "estimate": {"anyOf": [estimate, {"type": "null"}]}, "pid": _INT},
-                          ["run_id", "workdir", "run_dir", "state", "paid", "estimate", "pid"]),
+                           "paid": _BOOL, "estimate": {"anyOf": [estimate, {"type": "null"}]}, "pid": _INT,
+                           "log": {**_STR, "description": "1.2.0: text file with the output of the run process"}},
+                          ["run_id", "workdir", "run_dir", "state", "paid", "estimate", "pid", "log"]),
         "run.status": _obj({"run_id": _STR, "state": {"enum": RUN_STATES}, "active": _BOOL,
                             "store_status": _NSTR, "stages": {"type": "array", "items": stage},
                             "jobs": {"type": "array", "items": job},
-                            "result": {"anyOf": [run_payload, {"type": "null"}]}},
-                           ["run_id", "state", "active", "store_status", "stages", "jobs", "result"]),
+                            "result": {"anyOf": [run_payload, {"type": "null"}]},
+                            "log": {**_NSTR, "description": "1.2.0: log file of the run (null if none)"}},
+                           ["run_id", "state", "active", "store_status", "stages", "jobs", "result", "log"]),
         "run.cancel": _obj({"run_id": _STR, "cancelled": _BOOL, "state": {"enum": RUN_STATES}},
                            ["run_id", "cancelled", "state"]),
         "run.outputs": _obj({"run_id": _STR, "run_dir": _STR, "exists": _BOOL,
@@ -166,17 +212,21 @@ def _defs() -> dict[str, Any]:
                             ["month", "ledger_eur", "runpod_usd", "runpod_status", "runpod_error", "total_eur",
                              "monthly_cap_eur", "remaining_eur"]),
         "shutdown": _obj({"ok": {"const": True}}, ["ok"]),
+        "runs.list": _obj({"runs": {"type": "array", "items": run_summary}}, ["runs"]),
+        "run.archive": _obj({"run_id": _STR, "path": {**_STR, "description": "new version folder"}},
+                            ["run_id", "path"]),
     }
     events = {
         "server.ready": _obj({"protocol": _STR, "engine": _STR, "pid": _INT}, ["protocol", "engine", "pid"]),
-        "run.stage": _obj({"run_id": _STR, **stage["properties"], "status": {"enum": ["computed", "cached", "failed"]}},
+        "run.stage": _obj({"run_id": _STR, **stage["properties"], "status": {"enum": STAGE_EVENTS}},
                           ["run_id", *stage["required"]]),
         "run.job": _obj({"run_id": _STR, **job["properties"]}, ["run_id", *job["required"]]),
         "run.finished": _obj({"run_id": _STR, "outcome": {"enum": RUN_OUTCOMES},
                               "result": {"anyOf": [run_payload, {"type": "null"}]}, "message": _NSTR,
                               "issues": {"type": "array", "items": quality_issue},
-                              "exit_code": {"type": ["integer", "null"]}},
-                             ["run_id", "outcome", "result", "message", "issues", "exit_code"]),
+                              "exit_code": {"type": ["integer", "null"]},
+                              "remote": {"anyOf": [remote, {"type": "null"}]}},
+                             ["run_id", "outcome", "result", "message", "issues", "exit_code", "remote"]),
     }
     request = {
         **_obj({"id": _ID, "method": {"enum": METHODS}, "params": {"type": "object"}}, ["id", "method"]),

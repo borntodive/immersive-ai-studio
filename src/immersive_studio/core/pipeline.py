@@ -143,6 +143,7 @@ class Pipeline:
             self.events.append((name, "cached"))
             return cached
         started = time.time()
+        self.store.start_stage(run_id, name, h, started)  # observable start (replaced on completion)
         try:
             out = fn()
         except Exception as exc:

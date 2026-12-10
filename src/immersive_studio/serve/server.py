@@ -21,8 +21,9 @@ import yaml
 
 from .. import __version__
 from .channel import Channel
-from .runs import RunManager, describe
-from .schema import EVENTS, METHODS, PROTOCOL_VERSION, build_schema
+from .redaction import redact
+from .runs import DEFAULT_LIST_LIMIT, RunManager, describe, list_runs, log_path
+from .schema import CAPABILITIES_1_2, EVENTS, METHODS, PROTOCOL_VERSION, build_schema
 
 log = logging.getLogger("immersive_studio.serve")
 
@@ -30,31 +31,12 @@ log = logging.getLogger("immersive_studio.serve")
 # server-side re-estimate (e.g. a price env var); anything above this is refused
 APPROVAL_TOLERANCE_EUR = 0.01
 APPROVAL_TOLERANCE_REL = 0.01
-_SECRET_HINTS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
 
 
 class ServeError(Exception):
     def __init__(self, code: str, message: str, data: Any = None):
         super().__init__(message)
         self.code, self.message, self.data = code, message, data
-
-
-def _secrets() -> list[str]:
-    return [v for k, v in os.environ.items() if any(h in k.upper() for h in _SECRET_HINTS) and len(v) >= 8]
-
-
-def redact(obj: Any, secrets: list[str] | None = None) -> Any:
-    """Copy of ``obj`` with every secret environment value masked in its strings."""
-    secrets = _secrets() if secrets is None else secrets
-    if isinstance(obj, str):
-        for s in secrets:
-            obj = obj.replace(s, "***")
-        return obj
-    if isinstance(obj, dict):
-        return {k: redact(v, secrets) for k, v in obj.items()}
-    if isinstance(obj, (list, tuple)):
-        return [redact(v, secrets) for v in obj]
-    return obj
 
 
 class Server:
@@ -66,10 +48,13 @@ class Server:
         self.pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="serve")
         self._validators: dict[str, jsonschema.Draft202012Validator] = {}
         self._start_lock = threading.Lock()
+        self._locks_guard = threading.Lock()
+        self._wd_locks: dict[Path, threading.Lock] = {}
         self.handlers: dict[str, Callable[[dict], dict]] = {
             "hello": self.hello, "plugins.list": self.plugins_list, "brief.validate": self.brief_validate,
             "estimate": self.estimate, "run.start": self.run_start, "run.status": self.run_status,
             "run.cancel": self.run_cancel, "run.outputs": self.run_outputs, "spend.month": self.spend_month,
+            "runs.list": self.runs_list, "run.archive": self.run_archive,
             "shutdown": lambda p: {"ok": True}}
         assert sorted(self.handlers) == sorted(METHODS)
 
@@ -211,7 +196,7 @@ class Server:
         from ..render.base import backends
         from ..providers.runpod_audio import RunPodQwen3TTS
         caps = ["brief.validate.positions", "run.progress", "run.cancel", "approval.paid", "approval.run_cap",
-                "estimate.breakdown"]
+                "estimate.breakdown", *CAPABILITIES_1_2]
         bks = backends()
         if bks["blender"].available():
             caps.append("render.blender.local")
@@ -241,14 +226,22 @@ class Server:
         text, _ = self._brief_text(p)
         return validate_text(text, p.get("plugins"))
 
+    def _workdir_lock(self, workdir: Path) -> threading.Lock:
+        with self._locks_guard:
+            return self._wd_locks.setdefault(workdir, threading.Lock())
+
     def estimate(self, p: dict) -> dict:
         workdir = self._workdir(p)
         prod, _, _ = self._production(p, p.get("plugins"))
-        return self._estimate(self._pipeline(self._config(p, workdir)), prod)
+        # estimates of one workdir share a scratch run dir (<run_id>-estimate) and the store: one at a time,
+        # never interleaved with the estimate/spawn of run.start (the running child is a separate process)
+        with self._workdir_lock(workdir):
+            return self._estimate(self._pipeline(self._config(p, workdir)), prod)
 
     def run_start(self, p: dict) -> dict:
         with self._start_lock:  # serialise the one-run-per-workdir check with the spawn
-            return self._run_start(p)
+            with self._workdir_lock(self._workdir(p)):
+                return self._run_start(p)
 
     def _run_start(self, p: dict) -> dict:
         from . import compat
@@ -278,9 +271,14 @@ class Server:
             path = str(workdir / "serve" / "briefs" / f"{hashlib.sha256(text.encode()).hexdigest()[:16]}.yaml")
             Path(path).parent.mkdir(parents=True, exist_ok=True)
             Path(path).write_text(text)
-        h = self.runs.start(run_id=run_id, workdir=workdir, config=cfg, brief=path, paid=paid)
+        archive_dir = None
+        if p.get("archive"):  # kept in the spec, never in StudioConfig: the run id does not change
+            archive_dir = Path(p["archive_dir"]).expanduser().resolve() if p.get("archive_dir") \
+                else workdir / "exports"
+        h = self.runs.start(run_id=run_id, workdir=workdir, config=cfg, brief=path, paid=paid,
+                            archive_dir=archive_dir)
         return {"run_id": run_id, "workdir": str(workdir), "run_dir": str(workdir / "runs" / run_id),
-                "state": "running", "paid": paid, "estimate": est, "pid": h.proc.pid}
+                "state": "running", "paid": paid, "estimate": est, "pid": h.proc.pid, "log": str(log_path(workdir, run_id))}
 
     def _approve_paid(self, p: dict, pipe, prod, cfg: dict, components: list[str]) -> tuple[dict, float, float]:
         """Gate for any paid component (voice, music, render). Refusal without approval is free:
@@ -359,6 +357,27 @@ class Server:
         return {"run_id": p["run_id"], "run_dir": str(run_dir), "exists": run_dir.is_dir(), "exports": exports,
                 "report": opt("quality_report.md"), "report_json": opt("quality_report.json"),
                 "manifest": opt("manifest.json"), "credits": opt("CREDITS.txt")}
+
+    def runs_list(self, p: dict) -> dict:
+        workdir = self._workdir(p)
+        handles = {rid: h for rid, h in self.runs.handles().items() if h.workdir == workdir}
+        return {"runs": list_runs(workdir, handles, p.get("production_id"), p.get("limit", DEFAULT_LIST_LIMIT))}
+
+    def run_archive(self, p: dict) -> dict:
+        from ..delivery.archive import archive_exports
+        h = self.runs.get(p["run_id"])
+        workdir = h.workdir if h and not p.get("workdir") else self._workdir(p)
+        if not self._known(p["run_id"], workdir):
+            raise ServeError("run_not_found", f"unknown run {p['run_id']!r} in {workdir}")
+        if h is not None and h.active:  # its run dir is being rewritten
+            raise ServeError("run_active", f"run {p['run_id']} is still active", {"run_id": p["run_id"]})
+        dest = Path(p["dest"]).expanduser().resolve() if p.get("dest") else workdir / "exports"
+        try:
+            path = archive_exports(workdir / "runs" / p["run_id"], dest)  # new version folder, never overwrites
+        except (FileNotFoundError, json.JSONDecodeError) as exc:
+            raise ServeError("not_archivable", f"run {p['run_id']} has no complete outputs to archive: {exc}",
+                             {"run_id": p["run_id"]}) from None
+        return {"run_id": p["run_id"], "path": str(path)}
 
     def spend_month(self, p: dict) -> dict:
         from ..core.costs import CostGuard, CostPolicy, _month

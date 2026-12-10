@@ -35,6 +35,9 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--external-spent", type=float, default=None,
                    help="EUR already spent this month elsewhere (default: RunPod billing API when --gpu runpod)")
     r.add_argument("--estimate", action="store_true", help="dry run: print the render cost estimate and exit")
+    r.add_argument("--archive", nargs="?", const="", default=None, metavar="DIR",
+                   help="after a run that passed, copy its exports to a new version folder under DIR "
+                        "(default <workdir>/exports); never overwrites, not part of the run id")
     w = sub.add_parser("worker", help="run a render worker")
     w.add_argument("--workdir", default="studio-data")
     w.add_argument("--idle-exit", type=float, default=None)
@@ -137,8 +140,14 @@ def main(argv: list[str] | None = None) -> int:
     except PipelineBlocked as exc:
         print(f"BLOCKED: {exc}", file=sys.stderr)
         return 2
-    print(json.dumps({"run_id": res.run_id, "passed": res.report.passed, "exports": res.exports,
-                      "costs": res.manifest["costs"], "report": str(res.run_dir / "quality_report.md")}, indent=2))
+    out = {"run_id": res.run_id, "passed": res.report.passed, "exports": res.exports,
+           "costs": res.manifest["costs"], "report": str(res.run_dir / "quality_report.md")}
+    if a.archive is not None:  # outside StudioConfig: the run id never depends on it
+        from .serve.child import archive_after_run
+        out.update(archive_after_run(res.report.passed, res.run_dir, a.archive or Path(a.workdir) / "exports"))
+        if out["archive_error"]:  # the run itself succeeded: keep its exit code
+            print(f"WARNING: archive failed: {out['archive_error']}", file=sys.stderr)
+    print(json.dumps(out, indent=2))
     return 0 if res.report.passed else 1
 
 
