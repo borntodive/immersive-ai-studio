@@ -1,6 +1,8 @@
+import CryptoKit
 import Foundation
 import IASBridge
 import Observation
+import Yams
 
 // MARK: - Options
 
@@ -21,6 +23,9 @@ public enum RenderPreset: String, Sendable, CaseIterable {
         // Draft renders with Cycles (~6.5 s per 960×540 frame on an M1 Pro): the quick preset is tiny.
         case (.quick, .draft): return (0.25, 2, 1)
         case (.full, .draft): return (1.0, nil, 1)
+        // Cinematic exists only on RunPod; the quick preset halves the resolution.
+        case (.quick, .cinematic): return (0.5, nil, 1)
+        case (.full, .cinematic): return (1.0, nil, 1)
         case (.custom, _): return nil
         }
     }
@@ -29,6 +34,10 @@ public enum RenderPreset: String, Sendable, CaseIterable {
 /// What the user picked on the render screen.
 public struct RenderSettings: Sendable, Equatable {
     public var quality: RunQuality = .preview
+    /// Where the frames are rendered ("Dove"). `cinematic` forces RunPod.
+    public private(set) var gpu: RenderDestination = .local
+    /// Where voice and music are made ("Audio").
+    public var audio: AudioDestination = .local
     public var preset: RenderPreset = .quick
     /// Always explicit; `flat_2d` by default whatever the brief lists.
     public var deliveries: [String] = ["flat_2d"]
@@ -48,14 +57,52 @@ public struct RenderSettings: Sendable, Equatable {
         aa = v.aa
     }
 
+    /// Sets the quality; `cinematic` needs RunPod, so it moves the render there.
     public mutating func setQuality(_ quality: RunQuality) {
         self.quality = quality
+        if quality == .cinematic { gpu = .runpod }
+        if quality == .preview { gpu = .local }
         apply(preset)
     }
 
-    public func options(brief: URL, archive: Bool) -> RunOptions {
-        RunOptions(brief: brief, quality: quality, deliveries: deliveries.isEmpty ? ["flat_2d"] : deliveries,
+    /// Sets where the frames are rendered; back on this Mac, `cinematic` becomes `draft`.
+    public mutating func setGPU(_ gpu: RenderDestination) {
+        self.gpu = gpu
+        // The preview ray-caster runs only here; cinematic runs only on RunPod.
+        if gpu == .local, quality == .cinematic { setQuality(.draft) }
+        if gpu == .runpod, quality == .preview { setQuality(.draft) }
+    }
+
+    /// True when RunPod is chosen for the render or for the audio.
+    public var choosesPaid: Bool { gpu == .runpod || audio == .runpod }
+
+    public func options(brief: URL, archive: Bool, monthlyCap: Double? = nil) -> RunOptions {
+        RunOptions(brief: brief, quality: quality, gpu: gpu, audio: audio, monthlyCap: monthlyCap,
+                   deliveries: deliveries.isEmpty ? ["flat_2d"] : deliveries,
                    fps: fps, scale: scale, aa: quality == .preview ? aa : nil, archive: archive)
+    }
+}
+
+/// Facts about the brief file on disk that a paid approval is bound to.
+public enum BriefFacts {
+    /// SHA-256 of the file's bytes (nil when unreadable).
+    public static func digest(of url: URL) -> String? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return digest(of: data)
+    }
+
+    public static func digest(of data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// True when the brief's top-level `approval` is `approved` (cinematic's second gate, set by the
+    /// user in the editor; the app never writes it).
+    public static func isApproved(text: String) -> Bool {
+        guard case .mapping(let root)? = try? Yams.compose(yaml: text) else { return false }
+        for (key, value) in root {
+            if key.string == "approval" { return value.string == "approved" }
+        }
+        return false
     }
 }
 
@@ -71,15 +118,71 @@ public struct BriefReadiness: Sendable, Equatable {
     public var validation: Validation
     /// Formats listed in the brief (selectable besides flat_2d).
     public var deliveries: [String]
+    /// SHA-256 of the saved file (nil when unreadable): a paid approval is bound to it.
+    public var contentDigest: String?
+    /// `approval: approved` in the saved brief (needed for `cinematic`).
+    public var approvedInBrief: Bool
 
     public init(url: URL, productionID: String? = nil, hasUnsavedChanges: Bool = false,
-                validation: Validation = .valid, deliveries: [String] = []) {
+                validation: Validation = .valid, deliveries: [String] = [], contentDigest: String? = nil,
+                approvedInBrief: Bool = false) {
         self.url = url
         self.productionID = productionID
         self.hasUnsavedChanges = hasUnsavedChanges
         self.validation = validation
         self.deliveries = deliveries
+        self.contentDigest = contentDigest
+        self.approvedInBrief = approvedInBrief
     }
+}
+
+/// Why "Approva e spendi" is disabled. Every reason is shown to the user.
+public enum ApprovalBlocker: Sendable, Equatable, Hashable {
+    case engineNotReady
+    /// The engine is older than 1.3.0 (`run.audio` missing): paid runs are off and it has no key.
+    case engineTooOld
+    /// RunPod render chosen but the engine has no render endpoint or key (`render.runpod`).
+    case renderNotConfigured
+    /// RunPod audio chosen but the engine has no audio endpoint or key (`audio.runpod`).
+    case audioNotConfigured
+    /// Neither the render nor the audio is on RunPod: use the free start.
+    case nothingPaid
+    case briefUnsaved
+    case briefInvalid
+    /// A paid run needs a brief the engine has validated.
+    case briefNotValidated
+    /// `cinematic` needs `approval: approved` in the brief (set in the editor).
+    case cinematicNotApproved
+    /// A run is active (this project or another).
+    case runActive
+    case ffmpegMissing
+    case noDeliveries
+    /// No estimate for the current choices yet (or one in progress).
+    case noEstimate
+    /// The brief, the options or the engine changed since the estimate: estimate again.
+    case estimateStale
+    /// The estimate says the month cap or the production budget would be exceeded.
+    case overCaps
+    /// `spend.month` could not read the real RunPod spend (`runpod_status` is not `ok`).
+    case billingUnavailable(status: String?)
+    /// The total is above what remains of the month cap (ledger + RunPod billing).
+    case overMonthlyRemaining
+}
+
+/// A paid estimate shown in the approval sheet, bound to what it was computed for.
+public struct PaidQuote: Sendable, Equatable {
+    public var options: RunOptions
+    public var estimate: RunEstimate
+    /// `spend.month` read right after the estimate (nil if it failed: `spendError`).
+    public var spend: MonthSpend?
+    public var spendError: String?
+    /// SHA-256 of the saved brief the estimate was computed from.
+    public var briefDigest: String
+    /// The engine launch the estimate came from.
+    public var engineGeneration: Int
+
+    /// The amount sent as `approval.approved_total_eur`: exactly the total shown.
+    public var approvedTotalEUR: Double { estimate.totalEUR }
 }
 
 /// A reason the run cannot start (blocking) or a warning.
@@ -128,7 +231,7 @@ public struct JobProgress: Sendable, Equatable, Identifiable {
 
 /// Why a run did not start or stopped without an outcome from the engine.
 public enum RenderFailure: Sendable, Equatable {
-    /// The estimate says the run would spend money: refused (impossible before T6, still guarded).
+    /// A free start found a run that would spend money: refused.
     case paidRefused
     /// The engine already runs `runID` in this work folder.
     case runActive(runID: String?)
@@ -137,6 +240,73 @@ public enum RenderFailure: Sendable, Equatable {
     case engineEnded
     /// Any other bridge error (technical, non-localized text).
     case bridge(String)
+    /// `not_configured`: key or endpoint missing for a paid component.
+    case notConfigured(String)
+    /// `brief_not_approved`: cinematic without `approval: approved` in the brief.
+    case briefNotApproved
+    /// `approval_required`: the engine asked for an approval the app did not send.
+    case approvalRequired
+    /// `approval_exceeded`: the engine's fresh estimate is above the approved total.
+    case approvalExceeded(newTotalEUR: Double?)
+    /// `over_budget`: monthly cap or production budget (RunPod billing included).
+    case overBudget
+    /// `billing_unavailable`: the real RunPod spend could not be read, so nothing is spent.
+    case billingUnavailable(String)
+    /// The brief changed after the estimate (caught at click time): nothing was sent.
+    case approvalStale
+
+    /// Maps a bridge error of `estimate`/`run.start`. `paid` = the start carried an approval.
+    public static func from(_ error: any Error, paid: Bool) -> RenderFailure {
+        guard let bridge = error as? BridgeError else { return .bridge(EngineSession.describe(error)) }
+        let detail = EngineSession.describe(bridge)
+        switch bridge.serverCode {
+        case .runActive?: return .runActive(runID: bridge.serverData?["run_id"]?.stringValue)
+        case .briefInvalid?: return .briefInvalid(detail)
+        case .notConfigured?: return .notConfigured(detail)
+        case .briefNotApproved?: return .briefNotApproved
+        case .approvalRequired?: return paid ? .approvalRequired : .paidRefused
+        case .approvalExceeded?:
+            guard paid else { return .paidRefused }
+            let total: Double?
+            if case .object(let e)? = bridge.serverData?["estimate"], case .double(let t)? = e["total_eur"] {
+                total = t
+            } else if case .object(let e)? = bridge.serverData?["estimate"], case .int(let t)? = e["total_eur"] {
+                total = Double(t)
+            } else {
+                total = nil
+            }
+            return .approvalExceeded(newTotalEUR: total)
+        case .overBudget?: return paid ? .overBudget : .paidRefused
+        case .billingUnavailable?: return .billingUnavailable(detail)
+        default: return .bridge(detail)
+        }
+    }
+
+    /// Key of the Italian message (`Localizable.strings`).
+    public var messageKey: String {
+        switch self {
+        case .paidRefused: return "render.failure.paid"
+        case .runActive: return "render.failure.runActive"
+        case .briefInvalid: return "render.failure.briefInvalid"
+        case .engineEnded: return "render.failure.engineEnded"
+        case .bridge: return "render.failure.bridge"
+        case .notConfigured: return "render.failure.notConfigured"
+        case .briefNotApproved: return "render.failure.briefNotApproved"
+        case .approvalRequired: return "render.failure.approvalRequired"
+        case .approvalExceeded: return "render.failure.approvalExceeded"
+        case .overBudget: return "render.failure.overBudget"
+        case .billingUnavailable: return "render.failure.billingUnavailable"
+        case .approvalStale: return "render.failure.approvalStale"
+        }
+    }
+
+    /// Technical detail shown under the message, if any (already redacted).
+    public var detail: String? {
+        switch self {
+        case .briefInvalid(let d), .bridge(let d), .notConfigured(let d), .billingUnavailable(let d): return d
+        default: return nil
+        }
+    }
 }
 
 /// Keeps the Mac awake while a run is active. `.live` uses `ProcessInfo.beginActivity`.
@@ -163,7 +333,12 @@ public struct KeepAwake: Sendable {
 // MARK: - Session
 
 /// The Render screen of one project: options, preflight, estimate, start, live progress, log,
-/// cancel and terminal state. Runs are always free and local (`gpu: "local"`, no approval).
+/// cancel and terminal state.
+///
+/// Two ways to start: `start` (free: render and audio on this Mac, never an approval) and
+/// `approveAndSpend` (paid: one click = one `run.start` with `approval.approved_total_eur` equal to
+/// the total of the quote shown). A quote is bound to the saved brief bytes, the options and the
+/// engine launch; any change makes it stale, and it is consumed by the click whatever the outcome.
 @MainActor
 @Observable
 public final class RenderSession {
@@ -203,6 +378,14 @@ public final class RenderSession {
     /// Archive folder of a passed run started with `archive: true` (1.2.0).
     public private(set) var archivePath: String?
     public private(set) var eta: TimeInterval?
+    /// The paid estimate shown in the approval sheet (nil = none or consumed).
+    public private(set) var quote: PaidQuote?
+    public private(set) var isQuoting = false
+    public private(set) var quoteError: String?
+    /// True while (and after) the current run was started with an approval.
+    public private(set) var isPaidRun = false
+    /// `run.finished.remote` of the last run.
+    public private(set) var remoteOutcome: RemoteCancelOutcome?
     public let output = OutputModel()
 
     @ObservationIgnored private let center: RenderCenter  // app-lifetime; the center owns the sessions
@@ -254,8 +437,172 @@ public final class RenderSession {
         return result
     }
 
+    /// The free start: only when neither render nor audio is on RunPod.
     public func canStart(_ brief: BriefReadiness) -> Bool {
-        !phase.isActive && !isEstimating && !preflight(brief).contains { $0.isBlocking }
+        !settings.choosesPaid && settings.quality != .cinematic
+            && !phase.isActive && !isEstimating && !preflight(brief).contains { $0.isBlocking }
+    }
+
+    // MARK: Paid
+
+    private var currentMonthlyCap: Double? { center.access.monthlyCap() }
+
+    /// The options of the current choices (what a quote must match).
+    public func currentOptions(_ brief: BriefReadiness) -> RunOptions {
+        settings.options(brief: brief.url,
+                         archive: center.access.capabilities().contains(BridgeCapability.runArchive),
+                         monthlyCap: currentMonthlyCap)
+    }
+
+    /// Whether RunPod can be offered at all for the render / the audio (engine 1.3.0 with the key
+    /// and the endpoint).
+    public var runpodRenderAvailable: Bool {
+        let caps = center.access.capabilities()
+        return caps.contains(BridgeCapability.runAudio) && caps.contains(BridgeCapability.renderRunPod)
+    }
+
+    public var runpodAudioAvailable: Bool {
+        let caps = center.access.capabilities()
+        return caps.contains(BridgeCapability.runAudio) && caps.contains(BridgeCapability.audioRunPod)
+    }
+
+    /// Every reason "Approva e spendi" is disabled (empty = enabled).
+    public func approvalBlockers(_ brief: BriefReadiness) -> [ApprovalBlocker] {
+        var out: [ApprovalBlocker] = []
+        let caps = center.access.capabilities()
+        if center.access.service() == nil { out.append(.engineNotReady) }
+        if !settings.choosesPaid { out.append(.nothingPaid) }
+        if !caps.contains(BridgeCapability.runAudio) {
+            out.append(.engineTooOld)
+        } else {
+            if settings.gpu == .runpod, !caps.contains(BridgeCapability.renderRunPod) { out.append(.renderNotConfigured) }
+            if settings.audio == .runpod, !caps.contains(BridgeCapability.audioRunPod) { out.append(.audioNotConfigured) }
+        }
+        if phase.isActive || center.activeRun != nil { out.append(.runActive) }
+        if brief.hasUnsavedChanges { out.append(.briefUnsaved) }
+        switch brief.validation {
+        case .invalid: out.append(.briefInvalid)
+        case .unknown: out.append(.briefNotValidated)
+        case .valid: break
+        }
+        if settings.quality == .cinematic, !brief.approvedInBrief { out.append(.cinematicNotApproved) }
+        if !center.access.tools().hasFFmpeg { out.append(.ffmpegMissing) }
+        if settings.deliveries.isEmpty { out.append(.noDeliveries) }
+        guard let quote else {
+            out.append(.noEstimate)
+            return out
+        }
+        if quote.options != currentOptions(brief) || brief.contentDigest == nil
+            || quote.briefDigest != brief.contentDigest
+            || quote.engineGeneration != center.access.engineGeneration() {
+            out.append(.estimateStale)
+        }
+        if quote.estimate.withinCaps != true { out.append(.overCaps) }
+        if let spend = quote.spend {
+            if !spend.billingOK { out.append(.billingUnavailable(status: spend.runpodStatus)) }
+            if quote.estimate.totalEUR > spend.remainingEUR + 1e-9 { out.append(.overMonthlyRemaining) }
+        } else {
+            out.append(.billingUnavailable(status: nil))
+        }
+        return out
+    }
+
+    /// Computes a fresh paid quote (estimate, then `spend.month`) for the current choices. Free:
+    /// `estimate` and `spend.month` never call a paid service.
+    @discardableResult
+    public func prepareQuote(_ brief: BriefReadiness) -> Task<Void, Never>? {
+        guard !phase.isActive, center.activeRun == nil, !isQuoting, let service = center.access.service(),
+              !brief.hasUnsavedChanges else { return nil }
+        quote = nil
+        quoteError = nil
+        guard let digest = center.briefDigest(brief.url) else {
+            quoteError = "brief file not readable"
+            return nil
+        }
+        let options = currentOptions(brief)
+        let generation = center.access.engineGeneration()
+        let previous = estimateTask
+        isQuoting = true
+        let task = Task { [weak self] in
+            await previous?.value
+            let result: Result<RunEstimate, any Error>
+            do {
+                result = .success(try await service.estimate(options))
+            } catch {
+                result = .failure(error)
+            }
+            var spend: MonthSpend?
+            var spendError: String?
+            if case .success = result {
+                do {
+                    spend = try await service.spendMonth(monthlyCap: options.monthlyCap)
+                } catch {
+                    spendError = EngineSession.describe(error)
+                }
+            }
+            guard let self else { return }
+            self.isQuoting = false
+            switch result {
+            case .failure(let error):
+                self.quoteError = EngineSession.describe(error)
+            case .success(let estimate):
+                // The engine read the file during the estimate: if it changed meanwhile, the
+                // estimate may be of other content.
+                guard self.center.briefDigest(brief.url) == digest else {
+                    self.quoteError = nil
+                    self.quote = nil
+                    return
+                }
+                self.estimate = estimate
+                self.quote = PaidQuote(options: options, estimate: estimate, spend: spend, spendError: spendError,
+                                       briefDigest: digest, engineGeneration: generation)
+            }
+        }
+        estimateTask = task
+        return task
+    }
+
+    /// Drops the quote (sheet closed, choices changed).
+    public func discardQuote() {
+        quote = nil
+        quoteError = nil
+    }
+
+    /// "Approva e spendi": exactly one `run.start` with `approval.approved_total_eur` = the quote's
+    /// total. The quote is consumed whatever happens: after a failure, a new estimate and a new
+    /// click are needed. Never retried.
+    public func approveAndSpend(_ brief: BriefReadiness) async {
+        guard approvalBlockers(brief).isEmpty, let quote, let service = center.access.service() else { return }
+        // Consume first and claim the run slot before any await: a second click finds no quote.
+        self.quote = nil
+        // Re-hash the file now: it may have changed after the view last read it.
+        guard center.briefDigest(brief.url) == quote.briefDigest else {
+            phase = .failed(.approvalStale)
+            return
+        }
+        estimateTask = nil
+        resetRun()
+        center.claim(projectID)
+        isPaidRun = true
+        phase = .starting
+        center.hub.beginRun()
+        let approval = RunApproval(approvedTotalEUR: quote.approvedTotalEUR)
+        do {
+            let started = try await service.startRun(quote.options, approval: approval)
+            runID = started.runID
+            center.claim(projectID, runID: started.runID)
+            if center.access.capabilities().contains(BridgeCapability.runLog), let log = started.log {
+                logURL = URL(fileURLWithPath: log)
+            }
+            endActivity = center.keepAwake.begin("Render \(started.runID)")
+            phase = .running
+            observe(started.runID)
+            startLogPolling()
+        } catch {
+            center.release(projectID)
+            estimate = nil
+            phase = .failed(RenderFailure.from(error, paid: true))
+        }
     }
 
     // MARK: Estimate
@@ -271,7 +618,7 @@ public final class RenderSession {
         let previous = estimateTask
         estimateGeneration += 1
         let generation = estimateGeneration
-        let options = settings.options(brief: brief.url, archive: false)
+        let options = settings.options(brief: brief.url, archive: false, monthlyCap: currentMonthlyCap)
         isEstimating = true
         estimateError = nil
         let task = Task { [weak self] in
@@ -305,12 +652,20 @@ public final class RenderSession {
         guard canStart(brief), let service = center.access.service() else { return }
         // `canStart` is false while an estimate is in flight, so the engine is idle here.
         estimateTask = nil
+        quote = nil
         resetRun()
         // Claim the single run slot before the first await.
         center.claim(projectID)
+        isPaidRun = false
         phase = .estimating
         let capabilities = center.access.capabilities()
-        let options = settings.options(brief: brief.url, archive: capabilities.contains(BridgeCapability.runArchive))
+        let options = currentOptions(brief)
+        // The free path never sends RunPod destinations nor an approval.
+        guard options.gpu == .local, options.audio == .local else {
+            center.release(projectID)
+            phase = .failed(.paidRefused)
+            return
+        }
         do {
             // Sequential on purpose: estimate and run.start at once can make the engine's store busy.
             let fresh = try await service.estimate(options)
@@ -339,17 +694,9 @@ public final class RenderSession {
             phase = .running
             observe(started.runID)
             startLogPolling()
-        } catch let error as BridgeError {
-            center.release(projectID)
-            switch error.serverCode {
-            case .runActive?: phase = .failed(.runActive(runID: error.serverData?["run_id"]?.stringValue))
-            case .briefInvalid?: phase = .failed(.briefInvalid(EngineSession.describe(error)))
-            case .approvalRequired?, .approvalExceeded?, .overBudget?: phase = .failed(.paidRefused)
-            default: phase = .failed(.bridge(EngineSession.describe(error)))
-            }
         } catch {
             center.release(projectID)
-            phase = .failed(.bridge(EngineSession.describe(error)))
+            phase = .failed(RenderFailure.from(error, paid: false))
         }
     }
 
@@ -444,7 +791,8 @@ public final class RenderSession {
 
     private func finish(_ e: RunFinishedEvent) {
         guard phase.isActive || phase == .failed(.paidRefused) else { return }
-        finishedMessage = e.message
+        finishedMessage = e.message.map(SecretRedactor.redact)
+        remoteOutcome = e.remote
         issues = e.issues
         archivePath = e.result?.archive
         eta = nil
@@ -486,6 +834,7 @@ public final class RenderSession {
         archivePath = nil
         eta = nil
         rateStart = nil
+        remoteOutcome = nil
     }
 
     // MARK: Log
@@ -540,19 +889,28 @@ public struct EngineAccess {
     public var service: @MainActor () -> (any RenderService)?
     public var capabilities: @MainActor () -> Set<String>
     public var tools: @MainActor () -> ToolReport
+    /// The monthly cap of the settings (sent as `monthly_cap`).
+    public var monthlyCap: @MainActor () -> Double?
+    /// Changes at every engine launch (a quote is bound to one launch).
+    public var engineGeneration: @MainActor () -> Int
 
     public init(service: @escaping @MainActor () -> (any RenderService)?,
                 capabilities: @escaping @MainActor () -> Set<String>,
-                tools: @escaping @MainActor () -> ToolReport) {
+                tools: @escaping @MainActor () -> ToolReport,
+                monthlyCap: @escaping @MainActor () -> Double? = { nil },
+                engineGeneration: @escaping @MainActor () -> Int = { 0 }) {
         self.service = service
         self.capabilities = capabilities
         self.tools = tools
+        self.monthlyCap = monthlyCap
+        self.engineGeneration = engineGeneration
     }
 
     @MainActor
     public static func session(_ engine: EngineSession) -> EngineAccess {
         EngineAccess(service: { engine.renderService }, capabilities: { engine.capabilities },
-                     tools: { engine.tools })
+                     tools: { engine.tools }, monthlyCap: { engine.settings.runpod.monthlyCapEUR },
+                     engineGeneration: { engine.readyGeneration })
     }
 }
 
@@ -576,6 +934,8 @@ public final class RenderCenter {
     @ObservationIgnored private var sessions: [UUID: RenderSession] = [:]
     /// Production id of a project (from the brief), used to match `runs.list` entries.
     @ObservationIgnored public var productionIDOf: @MainActor (UUID) -> String? = { _ in nil }
+    /// SHA-256 of a brief file as it is on disk now (re-read at approval time).
+    @ObservationIgnored public var briefDigest: @MainActor (URL) -> String? = { BriefFacts.digest(of: $0) }
 
     public init(access: EngineAccess, keepAwake: KeepAwake = .live, now: @escaping @MainActor () -> Date = { Date() },
                 delay: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
@@ -586,6 +946,12 @@ public final class RenderCenter {
     }
 
     public var hasActiveRun: Bool { activeRun != nil }
+
+    /// True while the active run was started with an approval (its cancel stops a billed job).
+    public var hasActivePaidRun: Bool {
+        guard let active = activeRun else { return false }
+        return sessions[active.projectID]?.isPaidRun == true
+    }
 
     public func session(for projectID: UUID) -> RenderSession {
         if let s = sessions[projectID] { return s }

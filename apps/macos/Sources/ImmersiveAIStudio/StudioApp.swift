@@ -74,7 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if model.hasActiveRun {
             let alert = NSAlert()
             alert.messageText = L("quit.running.title")
-            alert.informativeText = L("quit.running.message")
+            alert.informativeText = model.hasActivePaidRun ? L("quit.running.paidMessage") : L("quit.running.message")
             alert.addButton(withTitle: L("quit.running.keep"))
             alert.addButton(withTitle: L("quit.running.quit"))
             if alert.runModal() != .alertSecondButtonReturn { return .terminateCancel }

@@ -17,7 +17,13 @@ actor FakeRenderEngine: RenderService {
     private(set) var calls: [String] = []
     private(set) var estimateOptions: [RunOptions] = []
     private(set) var startOptions: [RunOptions] = []
+    /// The approval of every `run.start`, in order (nil = free start).
+    private(set) var startApprovals: [RunApproval?] = []
     private(set) var cancelled: [String] = []
+    var spendResult: Result<MonthSpend, BridgeError> = .success(
+        MonthSpend(month: "2026-12", totalEUR: 0, monthlyCapEUR: 100, remainingEUR: 100))
+    var statusResult: Result<RunPodStatus, BridgeError> = .success(RunPodStatus(key: false))
+    private(set) var spendCaps: [Double?] = []
 
     init() {
         (events, continuation) = AsyncStream.makeStream(of: BridgeEvent.self)
@@ -28,6 +34,8 @@ actor FakeRenderEngine: RenderService {
     func set(outputs: Result<RunOutputs, BridgeError>) { outputsResult = outputs }
     func set(runs: [RunRecord]) { runsResult = runs }
     func set(eventsBeforeStartReply: [BridgeEvent]) { self.eventsBeforeStartReply = eventsBeforeStartReply }
+    func set(spend: Result<MonthSpend, BridgeError>) { spendResult = spend }
+    func set(status: Result<RunPodStatus, BridgeError>) { statusResult = status }
 
     nonisolated func emit(_ name: String, _ data: JSONValue) { continuation.yield(BridgeEvent(name: name, data: data)) }
     nonisolated func endEvents() { continuation.finish() }
@@ -43,9 +51,10 @@ actor FakeRenderEngine: RenderService {
         return try estimateResult.get()
     }
 
-    func startRun(_ options: RunOptions) async throws -> RunStartResult {
+    func startRun(_ options: RunOptions, approval: RunApproval?) async throws -> RunStartResult {
         calls.append("run.start")
         startOptions.append(options)
+        startApprovals.append(approval)
         let r = try startResult.get()
         for e in eventsBeforeStartReply { continuation.yield(e) }
         return r
@@ -66,8 +75,15 @@ actor FakeRenderEngine: RenderService {
         return try outputsResult.get()
     }
 
-    func spendMonth() async throws -> MonthSpend {
-        MonthSpend(month: "2026-12", totalEUR: 0, monthlyCapEUR: 100, remainingEUR: 100)
+    func spendMonth(monthlyCap: Double?) async throws -> MonthSpend {
+        calls.append("spend.month")
+        spendCaps.append(monthlyCap)
+        return try spendResult.get()
+    }
+
+    func runpodStatus() async throws -> RunPodStatus {
+        calls.append("runpod.status")
+        return try statusResult.get()
     }
 
     func listRuns(productionID: String?, limit: Int?) async throws -> [RunRecord] {

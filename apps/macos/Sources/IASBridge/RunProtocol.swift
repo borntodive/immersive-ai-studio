@@ -1,8 +1,9 @@
 import Foundation
 
 // Typed run API of the `ias serve` contract: protocol 1.1.0 plus the compatible 1.2.0 additions
-// (PRD "T5 – progetto"). Every 1.2.0 field is optional and every 1.2.0 call is gated on the
-// capability announced by `hello`, so a 1.1.0 engine works unchanged (the features are just absent).
+// (PRD "T5 – progetto") and 1.3.0 additions (PRD "T6 – progetto"). Every newer field is optional and
+// every newer call or parameter is gated on the capability announced by `hello`, so an older engine
+// works unchanged (the features are just absent).
 // Decoding is lenient: unknown fields are ignored and unknown enum values do not fail a payload.
 
 /// Capability strings announced by `hello`.
@@ -19,6 +20,21 @@ public enum BridgeCapability {
     public static let latestFrame = "run.job.latest_frame"
     /// The engine sees a local Blender (1.1.0).
     public static let blenderLocal = "render.blender.local"
+    /// RunPod render is configured in the engine's environment (key + render endpoint).
+    public static let renderRunPod = "render.runpod"
+    /// RunPod voice and music are configured in the engine's environment (key + audio endpoint).
+    public static let audioRunPod = "audio.runpod"
+    /// The engine can read the real RunPod month spend (key present).
+    public static let spendRunPodBilling = "spend.runpod_billing"
+    /// `audio: "local" | "runpod"` on `estimate` and `run.start` (1.3.0). Without it the app never
+    /// passes the RunPod key to the engine and keeps every paid choice off.
+    public static let runAudio = "run.audio"
+    /// Remote cancel touches only the jobs of its own run (1.3.0).
+    public static let ledgerOwner = "ledger.owner"
+    /// `runpod.status` method (1.3.0).
+    public static let runpodStatus = "runpod.status"
+    /// Paid `run.start` refused at once with `not_configured` / `brief_not_approved` (1.3.0).
+    public static let runBlockedEarly = "run.blocked.early"
 }
 
 /// Error codes of the contract (`docs/SERVE.md`). Unknown codes stay available as strings.
@@ -36,6 +52,11 @@ public enum ServerErrorCode: String, Sendable {
     case billingUnavailable = "billing_unavailable"
     case runActive = "run_active"
     case runNotFound = "run_not_found"
+    case notArchivable = "not_archivable"
+    /// 1.3.0: key or endpoint missing for a paid component.
+    case notConfigured = "not_configured"
+    /// 1.3.0: `cinematic` without `approval: approved` in the brief.
+    case briefNotApproved = "brief_not_approved"
 }
 
 extension BridgeError {
@@ -78,18 +99,45 @@ func decodeFlexibleDate<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ key: K) 
 
 // MARK: - Run options
 
-/// Quality a run may be started with from the app. `cinematic` is deliberately not representable:
-/// it needs RunPod and approval (T6), so no code path can send it.
+/// Quality of a run. `cinematic` renders only on RunPod and needs `approval: approved` in the brief.
 public enum RunQuality: String, Sendable, Equatable, CaseIterable {
-    case preview, draft
+    case preview, draft, cinematic
 }
 
-/// Options of `estimate` and `run.start`. The wire form always carries `gpu: "local"` and never an
-/// `approval`: there is no field for either, so the app cannot start a paid run.
+/// Where the frames are rendered (`gpu`).
+public enum RenderDestination: String, Sendable, Equatable, CaseIterable {
+    case local, runpod
+}
+
+/// Where voice and music are made (`audio`, 1.3.0). `local` = system voice and procedural music, free.
+public enum AudioDestination: String, Sendable, Equatable, CaseIterable {
+    case local, runpod
+}
+
+/// The approval of one paid `run.start`: the total the user saw and accepted.
+public struct RunApproval: Sendable, Equatable {
+    /// Exactly the `total_eur` of the estimate shown (new spend of this attempt).
+    public var approvedTotalEUR: Double
+
+    public init(approvedTotalEUR: Double) {
+        self.approvedTotalEUR = approvedTotalEUR
+    }
+
+    var wire: JSONValue { .object(["approved_total_eur": .double(approvedTotalEUR)]) }
+}
+
+/// Options of `estimate` and `run.start`. `gpu` is always sent; `audio` is sent whenever the engine
+/// announces `run.audio` (an older server refuses unknown parameters, and without `run.audio` the
+/// app never passes the RunPod key, so audio is local anyway). An approval is never part of the
+/// options: it is a separate argument of `startRun`, given only by the approval sheet.
 public struct RunOptions: Sendable, Equatable {
     /// Absolute path of the saved brief file.
     public var brief: URL
     public var quality: RunQuality
+    public var gpu: RenderDestination
+    public var audio: AudioDestination
+    /// Monthly cap in EUR (`monthly_cap`); nil = engine default (100).
+    public var monthlyCap: Double?
     /// Explicit delivery formats (always sent, never taken from the brief).
     public var deliveries: [String]
     /// Frame-rate override; nil = the brief's fps.
@@ -102,10 +150,14 @@ public struct RunOptions: Sendable, Equatable {
     /// announces `run.archive` (a 1.1.0 server would refuse the unknown parameter).
     public var archive: Bool
 
-    public init(brief: URL, quality: RunQuality = .preview, deliveries: [String] = ["flat_2d"], fps: Int? = nil,
-                scale: Double? = nil, aa: Int? = nil, archive: Bool = false) {
+    public init(brief: URL, quality: RunQuality = .preview, gpu: RenderDestination = .local,
+                audio: AudioDestination = .local, monthlyCap: Double? = nil, deliveries: [String] = ["flat_2d"],
+                fps: Int? = nil, scale: Double? = nil, aa: Int? = nil, archive: Bool = false) {
         self.brief = brief
         self.quality = quality
+        self.gpu = gpu
+        self.audio = audio
+        self.monthlyCap = monthlyCap
         self.deliveries = deliveries
         self.fps = fps
         self.scale = scale
@@ -113,25 +165,31 @@ public struct RunOptions: Sendable, Equatable {
         self.archive = archive
     }
 
-    /// Parameters of `estimate`.
-    public func estimateParams() -> JSONValue {
-        .object(common())
+    /// True when the options choose a paid destination (RunPod render or audio).
+    public var choosesPaid: Bool { gpu == .runpod || audio == .runpod }
+
+    /// Parameters of `estimate` for a server with these capabilities.
+    public func estimateParams(capabilities: Set<String> = []) -> JSONValue {
+        .object(common(capabilities))
     }
 
     /// Parameters of `run.start` for a server with these capabilities.
-    public func startParams(capabilities: Set<String>) -> JSONValue {
-        var p = common()
+    public func startParams(capabilities: Set<String>, approval: RunApproval? = nil) -> JSONValue {
+        var p = common(capabilities)
         if archive, capabilities.contains(BridgeCapability.runArchive) { p["archive"] = .bool(true) }
+        if let approval { p["approval"] = approval.wire }
         return .object(p)
     }
 
-    private func common() -> [String: JSONValue] {
+    private func common(_ capabilities: Set<String>) -> [String: JSONValue] {
         var p: [String: JSONValue] = [
             "brief": .string(brief.path),
             "quality": .string(quality.rawValue),
-            "gpu": .string("local"),
+            "gpu": .string(gpu.rawValue),
             "deliveries": .array(deliveries.map(JSONValue.string)),
         ]
+        if capabilities.contains(BridgeCapability.runAudio) { p["audio"] = .string(audio.rawValue) }
+        if let monthlyCap { p["monthly_cap"] = .double(monthlyCap) }
         if let fps { p["fps"] = .int(fps) }
         if let scale { p["scale"] = .double(scale) }
         if let aa { p["aa"] = .int(aa) }
@@ -172,19 +230,30 @@ public enum RunState: Sendable, Equatable, Decodable {
     }
 }
 
+/// One component (voice, music, render) of `estimate.breakdown`.
 public struct EstimateComponent: Sendable, Equatable, Decodable {
     public var paid: Bool
     public var eur: Double
     public var backend: String?
     public var provider: String?
+    /// GPU seconds of the paid work (nil when the engine does not report them).
+    public var gpuSeconds: Double?
+    /// False while the cost model has no real measurement (audio before the first paid trial).
+    public var calibrated: Bool?
 
-    enum CodingKeys: String, CodingKey { case paid, eur, backend, provider }
+    enum CodingKeys: String, CodingKey {
+        case paid, eur, backend, provider, calibrated
+        case gpuSeconds = "gpu_seconds"
+    }
 
-    public init(paid: Bool = false, eur: Double = 0, backend: String? = nil, provider: String? = nil) {
+    public init(paid: Bool = false, eur: Double = 0, backend: String? = nil, provider: String? = nil,
+                gpuSeconds: Double? = nil, calibrated: Bool? = nil) {
         self.paid = paid
         self.eur = eur
         self.backend = backend
         self.provider = provider
+        self.gpuSeconds = gpuSeconds
+        self.calibrated = calibrated
     }
 
     public init(from decoder: Decoder) throws {
@@ -193,12 +262,14 @@ public struct EstimateComponent: Sendable, Equatable, Decodable {
         eur = c.lenient(Double.self, .eur) ?? 0
         backend = c.lenient(String.self, .backend)
         provider = c.lenient(String.self, .provider)
+        gpuSeconds = c.lenient(Double.self, .gpuSeconds)
+        calibrated = c.lenient(Bool.self, .calibrated)
     }
 }
 
 /// Result of `estimate`.
 public struct RunEstimate: Sendable, Equatable, Decodable {
-    /// True if any component would spend money. Must be false in the app until T6.
+    /// True if any component would spend money.
     public var paid: Bool
     public var totalEUR: Double
     public var backend: String
@@ -212,10 +283,16 @@ public struct RunEstimate: Sendable, Equatable, Decodable {
     public var monthlyCapEUR: Double?
     public var productionBudgetEUR: Double?
     public var withinCaps: Bool?
+    /// True when a paid audio component has no calibrated cost model yet.
+    public var audioUncalibrated: Bool
+    /// Already settled by earlier attempts of the same run (not part of `totalEUR`).
+    public var runSpentEUR: Double?
 
     enum CodingKeys: String, CodingKey {
         case paid, backend, quality, frames, fps, breakdown
         case totalEUR = "total_eur"
+        case audioUncalibrated = "audio_uncalibrated"
+        case runSpentEUR = "run_spent_eur"
         case monthSpentEUR = "month_spent_eur"
         case monthlyCapEUR = "monthly_cap_eur"
         case productionBudgetEUR = "production_budget_eur"
@@ -226,8 +303,16 @@ public struct RunEstimate: Sendable, Equatable, Decodable {
 
     public init(paid: Bool = false, totalEUR: Double = 0, backend: String = "preview_raycast",
                 quality: String = "preview", frames: Int? = nil, fps: Int? = nil,
-                monthSpentEUR: Double? = 0, monthlyCapEUR: Double? = 100, withinCaps: Bool? = true) {
+                monthSpentEUR: Double? = 0, monthlyCapEUR: Double? = 100, withinCaps: Bool? = true,
+                voice: EstimateComponent? = nil, music: EstimateComponent? = nil, render: EstimateComponent? = nil,
+                audioUncalibrated: Bool = false, runSpentEUR: Double? = nil, productionBudgetEUR: Double? = nil) {
         self.paid = paid
+        self.voice = voice
+        self.music = music
+        self.render = render
+        self.audioUncalibrated = audioUncalibrated
+        self.runSpentEUR = runSpentEUR
+        self.productionBudgetEUR = productionBudgetEUR
         self.totalEUR = totalEUR
         self.backend = backend
         self.quality = quality
@@ -251,6 +336,8 @@ public struct RunEstimate: Sendable, Equatable, Decodable {
         monthlyCapEUR = c.lenient(Double.self, .monthlyCapEUR)
         productionBudgetEUR = c.lenient(Double.self, .productionBudgetEUR)
         withinCaps = c.lenient(Bool.self, .withinCaps)
+        audioUncalibrated = c.lenient(Bool.self, .audioUncalibrated) ?? false
+        runSpentEUR = c.lenient(Double.self, .runSpentEUR)
         if let b = try? c.nestedContainer(keyedBy: BreakdownKeys.self, forKey: .breakdown) {
             voice = b.lenient(EstimateComponent.self, .voice)
             music = b.lenient(EstimateComponent.self, .music)
@@ -454,34 +541,59 @@ public struct RunOutputs: Sendable, Equatable, Decodable {
     }
 }
 
-/// Result of `spend.month`.
+/// Result of `spend.month`: local ledger plus the real RunPod billing (with the key).
 public struct MonthSpend: Sendable, Equatable, Decodable {
     public var month: String
+    /// Spend recorded by the engine's ledger this month.
+    public var ledgerEUR: Double?
+    /// Real RunPod spend of the month (nil without key or on error).
+    public var runpodUSD: Double?
+    /// `ok`, `no_key` or `error` (nil from an engine that does not report it).
+    public var runpodStatus: String?
+    /// Technical reason when `runpodStatus == "error"`.
+    public var runpodError: String?
     public var totalEUR: Double
     public var monthlyCapEUR: Double
     public var remainingEUR: Double
 
     enum CodingKeys: String, CodingKey {
         case month
+        case ledgerEUR = "ledger_eur"
+        case runpodUSD = "runpod_usd"
+        case runpodStatus = "runpod_status"
+        case runpodError = "runpod_error"
         case totalEUR = "total_eur"
         case monthlyCapEUR = "monthly_cap_eur"
         case remainingEUR = "remaining_eur"
     }
 
-    public init(month: String, totalEUR: Double, monthlyCapEUR: Double, remainingEUR: Double) {
+    public init(month: String, totalEUR: Double, monthlyCapEUR: Double, remainingEUR: Double,
+                ledgerEUR: Double? = nil, runpodUSD: Double? = nil, runpodStatus: String? = nil,
+                runpodError: String? = nil) {
         self.month = month
         self.totalEUR = totalEUR
         self.monthlyCapEUR = monthlyCapEUR
         self.remainingEUR = remainingEUR
+        self.ledgerEUR = ledgerEUR
+        self.runpodUSD = runpodUSD
+        self.runpodStatus = runpodStatus
+        self.runpodError = runpodError
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         month = c.lenient(String.self, .month) ?? ""
+        ledgerEUR = c.lenient(Double.self, .ledgerEUR)
+        runpodUSD = c.lenient(Double.self, .runpodUSD)
+        runpodStatus = c.lenient(String.self, .runpodStatus)
+        runpodError = c.lenient(String.self, .runpodError)
         totalEUR = c.lenient(Double.self, .totalEUR) ?? 0
         monthlyCapEUR = c.lenient(Double.self, .monthlyCapEUR) ?? 0
         remainingEUR = c.lenient(Double.self, .remainingEUR) ?? 0
     }
+
+    /// True only when the real RunPod billing was read.
+    public var billingOK: Bool { runpodStatus == "ok" }
 }
 
 /// One archived copy of a run's exports (1.2.0).
@@ -720,21 +832,24 @@ public struct RunFinishedEvent: Sendable, Equatable, Decodable {
     public var message: String?
     public var issues: [QAIssue]
     public var exitCode: Int?
+    /// Outcome of the remote cancel of a paid run; nil when there was nothing remote to do.
+    public var remote: RemoteCancelOutcome?
 
     enum CodingKeys: String, CodingKey {
         case runID = "run_id"
         case exitCode = "exit_code"
-        case outcome, result, message, issues
+        case outcome, result, message, issues, remote
     }
 
     public init(runID: String, outcome: RunState, result: RunResult? = nil, message: String? = nil,
-                issues: [QAIssue] = [], exitCode: Int? = nil) {
+                issues: [QAIssue] = [], exitCode: Int? = nil, remote: RemoteCancelOutcome? = nil) {
         self.runID = runID
         self.outcome = outcome
         self.result = result
         self.message = message
         self.issues = issues
         self.exitCode = exitCode
+        self.remote = remote
     }
 
     public init(from decoder: Decoder) throws {
@@ -745,6 +860,7 @@ public struct RunFinishedEvent: Sendable, Equatable, Decodable {
         message = c.lenient(String.self, .message)
         issues = c.lenient([QAIssue].self, .issues) ?? []
         exitCode = c.lenient(Int.self, .exitCode)
+        remote = c.lenient(RemoteCancelOutcome.self, .remote)
     }
 }
 
@@ -789,14 +905,28 @@ public protocol RenderService: EngineService {
     /// Unsolicited events (single consumer: the app's event hub).
     var events: AsyncStream<BridgeEvent> { get }
     func estimate(_ options: RunOptions) async throws -> RunEstimate
-    /// Starts a free local run. `archive` is sent only if the server announced `run.archive`.
-    func startRun(_ options: RunOptions) async throws -> RunStartResult
+    /// Starts a run. `approval` is sent exactly as given (paid run); nil = free run.
+    func startRun(_ options: RunOptions, approval: RunApproval?) async throws -> RunStartResult
     func runStatus(_ runID: String) async throws -> RunStatus
     func cancelRun(_ runID: String) async throws -> RunCancelResult
     func runOutputs(_ runID: String) async throws -> RunOutputs
-    func spendMonth() async throws -> MonthSpend
+    /// `spend.month` with the app's monthly cap (nil = engine default).
+    func spendMonth(monthlyCap: Double?) async throws -> MonthSpend
+    /// 1.3.0 (`runpod.status`); throws `.unsupported` on an older server.
+    func runpodStatus() async throws -> RunPodStatus
     /// 1.2.0 (`runs.list`); throws `.unsupported` on an older server.
     func listRuns(productionID: String?, limit: Int?) async throws -> [RunRecord]
     /// 1.2.0 (`run.archive`); throws `.unsupported` on an older server.
     func archiveRun(_ runID: String) async throws -> RunArchiveResult
+}
+
+extension RenderService {
+    /// Starts a free run (no approval). `archive` is sent only if the server announced `run.archive`.
+    public func startRun(_ options: RunOptions) async throws -> RunStartResult {
+        try await startRun(options, approval: nil)
+    }
+
+    public func spendMonth() async throws -> MonthSpend {
+        try await spendMonth(monthlyCap: nil)
+    }
 }

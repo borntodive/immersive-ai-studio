@@ -35,7 +35,10 @@ final class AppModel {
     private(set) var openErrors: [UUID: String] = [:]
     var alert: Alert?
 
-    init(library: ProjectLibrary = ProjectLibrary(), engine: EngineSession = EngineSession()) {
+    /// The real app passes the Keychain store, or a file store inside `IAS_SUPPORT_DIR` when that
+    /// override is set (`RunPodSecret.store()`).
+    init(library: ProjectLibrary = ProjectLibrary(),
+         engine: EngineSession = EngineSession(secrets: RunPodSecret.store())) {
         self.library = library
         self.engine = engine
         self.render = RenderCenter(access: .session(engine))
@@ -63,9 +66,15 @@ final class AppModel {
             case .unknown, .unreadable: validation = .unknown
             }
         }
+        // A paid approval is bound to the saved bytes, and cinematic's `approval: approved` is read
+        // from them too (never from unsaved text, never written by the app).
+        let data = try? Data(contentsOf: project.url)
         return BriefReadiness(url: project.url, productionID: productionID(of: id),
                               hasUnsavedChanges: editor?.isDirty ?? false, validation: validation,
-                              deliveries: editor?.fields.deliveries.value ?? [])
+                              deliveries: editor?.fields.deliveries.value ?? [],
+                              contentDigest: data.map(BriefFacts.digest(of:)),
+                              approvedInBrief: data.map { BriefFacts.isApproved(text: String(decoding: $0, as: UTF8.self)) }
+                                  ?? false)
     }
 
     /// Saves the brief of `id` (used by the render screen's "save first").
@@ -83,6 +92,7 @@ final class AppModel {
     }
 
     var hasActiveRun: Bool { render.hasActiveRun }
+    var hasActivePaidRun: Bool { render.hasActivePaidRun }
 
     var selectedEditor: BriefEditorModel? { selection.flatMap { editors[$0] } }
     var hasUnsavedChanges: Bool { editors.values.contains { $0.isDirty } }
@@ -225,6 +235,38 @@ final class AppModel {
             try await engine.setBlenderPath(url.map(BlenderLocator.executable(forChoice:)))
         } catch {
             alert = .message(title: L("alert.settingsFailed.title"), detail: String(describing: error))
+        }
+    }
+
+    // MARK: - RunPod settings (each change restarts the engine, never during a run)
+
+    func setRunPodSettings(_ runpod: RunPodSettings) async {
+        guard !render.hasActiveRun else { return }
+        render.hub.detach()
+        do {
+            try await engine.setRunPodSettings(runpod)
+        } catch {
+            alert = .message(title: L("alert.settingsFailed.title"), detail: EngineSession.describe(error))
+        }
+    }
+
+    func setRunPodKey(_ key: String) async {
+        guard !render.hasActiveRun else { return }
+        render.hub.detach()
+        do {
+            try await engine.setRunPodKey(key)
+        } catch {
+            alert = .message(title: L("alert.keyFailed.title"), detail: EngineSession.describe(error))
+        }
+    }
+
+    func removeRunPodKey() async {
+        guard !render.hasActiveRun else { return }
+        render.hub.detach()
+        do {
+            try await engine.removeRunPodKey()
+        } catch {
+            alert = .message(title: L("alert.keyFailed.title"), detail: EngineSession.describe(error))
         }
     }
 

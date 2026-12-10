@@ -78,8 +78,9 @@ public enum EngineLocator {
 ///   `.closed` (or `.processExited`); create a new client to restart the engine.
 /// - Environment: when `environment` is nil the child gets the app's environment without
 ///   `RUNPOD_API_KEY` and `IAS_RUNPOD_*` (see `EngineLocator.childEnvironment`). An explicit
-///   `environment` is used exactly as given, with no stripping: that is how T6 passes the keys
-///   read from the Keychain. Environment values are never logged.
+///   `environment` is used exactly as given, with no stripping: that is how the app passes the key
+///   read from its secret store (only to an engine announcing `run.audio`). Environment values are
+///   never logged.
 /// - Cancelling a caller's task fails only that call with `CancellationError`; the channel stays
 ///   usable and the late reply, if any, is dropped.
 public actor BridgeClient: RenderService {
@@ -205,12 +206,15 @@ public actor BridgeClient: RenderService {
     }
 
     public func estimate(_ options: RunOptions) async throws -> RunEstimate {
-        try await call("estimate", params: options.estimateParams(), timeout: RunTimeouts.estimate)
+        _ = try await start()
+        return try await call("estimate", params: options.estimateParams(capabilities: capabilities),
+                              timeout: RunTimeouts.estimate)
     }
 
-    public func startRun(_ options: RunOptions) async throws -> RunStartResult {
+    /// `approval` is sent exactly as given and only when given: the free path passes nil.
+    public func startRun(_ options: RunOptions, approval: RunApproval?) async throws -> RunStartResult {
         _ = try await start()
-        return try await call("run.start", params: options.startParams(capabilities: capabilities),
+        return try await call("run.start", params: options.startParams(capabilities: capabilities, approval: approval),
                               timeout: RunTimeouts.start)
     }
 
@@ -226,8 +230,15 @@ public actor BridgeClient: RenderService {
         try await call("run.outputs", params: .object(["run_id": .string(runID)]), timeout: RunTimeouts.query)
     }
 
-    public func spendMonth() async throws -> MonthSpend {
-        try await call("spend.month", params: nil, timeout: RunTimeouts.query)
+    public func spendMonth(monthlyCap: Double?) async throws -> MonthSpend {
+        let params: JSONValue? = monthlyCap.map { .object(["monthly_cap": .double($0)]) }
+        return try await call("spend.month", params: params, timeout: RunTimeouts.query)
+    }
+
+    /// `runpod.status` (1.3.0). Free reads with short timeouts on the engine side.
+    public func runpodStatus() async throws -> RunPodStatus {
+        try await require(BridgeCapability.runpodStatus)
+        return try await call("runpod.status", params: .object([:]), timeout: RunTimeouts.query)
     }
 
     public func listRuns(productionID: String?, limit: Int?) async throws -> [RunRecord] {

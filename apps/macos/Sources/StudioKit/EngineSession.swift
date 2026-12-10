@@ -23,16 +23,83 @@ public enum StudioPaths {
     }
 }
 
+/// Non-secret RunPod settings (the key lives only in the secret store).
+public struct RunPodSettings: Codable, Sendable, Equatable {
+    public static let defaultMonthlyCapEUR = 100.0
+
+    /// Serverless endpoint id of the render worker (`IAS_RUNPOD_ENDPOINT`).
+    public var renderEndpoint: String?
+    /// Serverless endpoint id of the audio worker (`IAS_RUNPOD_AUDIO_ENDPOINT`).
+    public var audioEndpoint: String?
+    /// Price per GPU second of the render endpoint (`IAS_RUNPOD_EUR_PER_S`); nil = engine default.
+    public var renderEURPerSecond: Double?
+    /// Price per GPU second of the audio endpoint (`IAS_RUNPOD_AUDIO_EUR_PER_S`); nil = engine default.
+    public var audioEURPerSecond: Double?
+    /// Monthly cap in EUR over every paid service, sent as `monthly_cap` with every request.
+    public var monthlyCapEUR: Double
+
+    public init(renderEndpoint: String? = nil, audioEndpoint: String? = nil, renderEURPerSecond: Double? = nil,
+                audioEURPerSecond: Double? = nil, monthlyCapEUR: Double = RunPodSettings.defaultMonthlyCapEUR) {
+        self.renderEndpoint = renderEndpoint
+        self.audioEndpoint = audioEndpoint
+        self.renderEURPerSecond = renderEURPerSecond
+        self.audioEURPerSecond = audioEURPerSecond
+        self.monthlyCapEUR = monthlyCapEUR
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case renderEndpoint, audioEndpoint, renderEURPerSecond, audioEURPerSecond, monthlyCapEUR
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        renderEndpoint = (try? c.decodeIfPresent(String.self, forKey: .renderEndpoint)) ?? nil
+        audioEndpoint = (try? c.decodeIfPresent(String.self, forKey: .audioEndpoint)) ?? nil
+        renderEURPerSecond = (try? c.decodeIfPresent(Double.self, forKey: .renderEURPerSecond)) ?? nil
+        audioEURPerSecond = (try? c.decodeIfPresent(Double.self, forKey: .audioEURPerSecond)) ?? nil
+        let cap = (try? c.decodeIfPresent(Double.self, forKey: .monthlyCapEUR)) ?? nil
+        monthlyCapEUR = cap.flatMap { $0 >= 0 && $0.isFinite ? $0 : nil } ?? Self.defaultMonthlyCapEUR
+    }
+
+    /// True for a plausible endpoint id (letters, digits, `-`, `_`; at most 64 characters).
+    public static func isValidEndpointID(_ id: String) -> Bool {
+        !id.isEmpty && id.count <= 64 && id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
+    }
+
+    /// The engine variables for these settings and a key. Only for an engine announcing `run.audio`.
+    public func environment(apiKey: String) -> [String: String] {
+        var env = [RunPodSecret.account: apiKey]
+        if let renderEndpoint, !renderEndpoint.isEmpty { env["IAS_RUNPOD_ENDPOINT"] = renderEndpoint }
+        if let audioEndpoint, !audioEndpoint.isEmpty { env["IAS_RUNPOD_AUDIO_ENDPOINT"] = audioEndpoint }
+        if let renderEURPerSecond { env["IAS_RUNPOD_EUR_PER_S"] = String(renderEURPerSecond) }
+        if let audioEURPerSecond { env["IAS_RUNPOD_AUDIO_EUR_PER_S"] = String(audioEURPerSecond) }
+        return env
+    }
+}
+
 /// App settings stored as JSON (`settings.json` in the support directory). No secrets live here.
 public struct AppSettings: Codable, Sendable, Equatable {
     /// Path of the `ias` executable chosen by the user; nil means automatic search.
     public var enginePath: String?
     /// Blender executable chosen by the user; nil means automatic detection.
     public var blenderPath: String?
+    /// RunPod endpoints, prices and monthly cap (never the key).
+    public var runpod: RunPodSettings
 
-    public init(enginePath: String? = nil, blenderPath: String? = nil) {
+    public init(enginePath: String? = nil, blenderPath: String? = nil, runpod: RunPodSettings = RunPodSettings()) {
         self.enginePath = enginePath
         self.blenderPath = blenderPath
+        self.runpod = runpod
+    }
+
+    enum CodingKeys: String, CodingKey { case enginePath, blenderPath, runpod }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enginePath = (try? c.decodeIfPresent(String.self, forKey: .enginePath)) ?? nil
+        blenderPath = (try? c.decodeIfPresent(String.self, forKey: .blenderPath)) ?? nil
+        let decoded: RunPodSettings?? = try? c.decodeIfPresent(RunPodSettings.self, forKey: .runpod)
+        runpod = (decoded ?? nil) ?? RunPodSettings()
     }
 
     public static func load(from url: URL) -> AppSettings {
@@ -89,7 +156,23 @@ public struct EngineLauncher: Sendable {
         locateBlender: { BlenderLocator.locate(configured: $0) })
 }
 
+/// State of the RunPod status panel (`runpod.status`), refreshed only on user action.
+public enum RunPodStatusState: Sendable, Equatable {
+    case idle
+    case loading
+    case loaded(RunPodStatus)
+    /// The engine does not announce `runpod.status` (older than 1.3.0).
+    case unsupported
+    /// Technical message (redacted).
+    case failed(String)
+}
+
 /// The engine child process as seen by the app: located, started, ready or failed.
+///
+/// RunPod key delivery: the engine is always started first without the key and without any RunPod
+/// variable. Only if its `hello` announces `run.audio` (so every request can pin `audio: "local"`
+/// and free runs stay free) and the secret store holds a key, that child is stopped and a new one
+/// is started with `RUNPOD_API_KEY` and the RunPod settings. An older engine never gets the key.
 @MainActor
 @Observable
 public final class EngineSession {
@@ -114,8 +197,17 @@ public final class EngineSession {
     public private(set) var blender: URL?
     /// ffmpeg, ffprobe and Blender as the engine child sees them.
     public private(set) var tools = ToolReport()
-    /// The environment given to the last started child (never logged: it may contain secrets from T6).
+    /// The environment of a child without RunPod access (no key, no `IAS_RUNPOD_*`). The keyed
+    /// environment is built only at launch and never stored.
     @ObservationIgnored public private(set) var childEnvironment: [String: String] = [:]
+    /// True when the secret store holds a RunPod key.
+    public private(set) var keyIsSet = false
+    /// True when the running engine received the key (it announced `run.audio`).
+    public private(set) var runpodKeyPassed = false
+    /// Last `runpod.status` answer.
+    public private(set) var runpodStatus: RunPodStatusState = .idle
+    /// Counts engine launches that became ready (an approval is bound to one engine).
+    public private(set) var readyGeneration = 0
     /// The running engine as a run service, only when `state` is `.ready`.
     public var renderService: (any RenderService)? {
         service as? any RenderService
@@ -130,17 +222,30 @@ public final class EngineSession {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private let launcher: EngineLauncher
     @ObservationIgnored private let supportDirectory: URL
+    @ObservationIgnored public let secrets: any SecretStore
     /// Called on the main actor every time the engine becomes ready.
     @ObservationIgnored public var onReady: ((any EngineService) -> Void)?
 
     public var settingsURL: URL { supportDirectory.appendingPathComponent("settings.json") }
     public var workdir: URL { supportDirectory.appendingPathComponent("studio-data", isDirectory: true) }
 
-    public init(supportDirectory: URL = StudioPaths.supportDirectory, launcher: EngineLauncher = .live) {
+    /// `secrets` nil = a file store inside `supportDirectory` (never the real Keychain): the app's
+    /// composition root passes `RunPodSecret.store()` explicitly.
+    public init(supportDirectory: URL = StudioPaths.supportDirectory, launcher: EngineLauncher = .live,
+                secrets: (any SecretStore)? = nil) {
         self.supportDirectory = supportDirectory
         self.launcher = launcher
+        self.secrets = secrets ?? FileSecretStore(directory: supportDirectory)
         self.settings = AppSettings.load(from: supportDirectory.appendingPathComponent("settings.json"))
         refreshTools()
+        keyIsSet = readKey() != nil
+    }
+
+    /// The stored key (registered for redaction), nil when none or unreadable.
+    private func readKey() -> String? {
+        guard let key = (try? secrets.read()) ?? nil, !key.isEmpty else { return nil }
+        SecretRedactor.register(key)
+        return key
     }
 
     /// Locates and starts the engine. Any running engine is shut down first.
@@ -151,7 +256,10 @@ public final class EngineSession {
         guard gen == generation else { return }
         plugins = []
         capabilities = []
+        runpodKeyPassed = false
+        runpodStatus = .idle
         refreshTools()
+        keyIsSet = readKey() != nil
         let configured = settings.enginePath.map { URL(fileURLWithPath: $0) }
         guard let command = launcher.locate(configured) else {
             self.command = nil
@@ -166,10 +274,30 @@ public final class EngineSession {
             state = .failed(String(describing: error))
             return
         }
-        let service = launcher.makeService(command, workdir, childEnvironment)
+        let base = childEnvironment
+        var service = launcher.makeService(command, workdir, base)
         current = service
         do {
-            let hello = try await launcher.start(service)
+            var hello = try await launcher.start(service)
+            guard gen == generation else {
+                await service.shutdown()
+                return
+            }
+            var keyPassed = false
+            if hello.capabilities.contains(BridgeCapability.runAudio), let key = readKey() {
+                // Restart with the key: only an engine that honours `audio: "local"` may see it.
+                current = nil
+                await service.shutdown()
+                guard gen == generation else { return }
+                let keyed = base.merging(settings.runpod.environment(apiKey: key)) { _, new in new }
+                service = launcher.makeService(command, workdir, keyed)
+                current = service
+                hello = try await launcher.start(service)
+                guard hello.capabilities.contains(BridgeCapability.runAudio) else {
+                    throw BridgeError.unsupported(capability: BridgeCapability.runAudio)
+                }
+                keyPassed = true
+            }
             let list = try await service.listPlugins()
             guard gen == generation else {
                 await service.shutdown()
@@ -177,6 +305,8 @@ public final class EngineSession {
             }
             plugins = list
             capabilities = Set(hello.capabilities)
+            runpodKeyPassed = keyPassed
+            readyGeneration += 1
             state = .ready(engine: hello.engine, protocolVersion: hello.protocolVersion)
             onReady?(service)
         } catch {
@@ -184,6 +314,52 @@ public final class EngineSession {
             current = nil
             await service.shutdown()
             state = .failed(EngineSession.describe(error))
+        }
+    }
+
+    // MARK: RunPod
+
+    /// Stores the non-secret RunPod settings and restarts the engine (the caller makes sure no run
+    /// is active).
+    public func setRunPodSettings(_ runpod: RunPodSettings) async throws {
+        var updated = settings
+        updated.runpod = runpod
+        try updated.save(to: settingsURL)
+        settings = updated
+        await start()
+    }
+
+    /// Stores (or replaces) the RunPod key in the secret store and restarts the engine.
+    public func setRunPodKey(_ key: String) async throws {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        try secrets.write(trimmed)
+        SecretRedactor.register(trimmed)
+        keyIsSet = true
+        await start()
+    }
+
+    /// Removes the RunPod key and restarts the engine without it.
+    public func removeRunPodKey() async throws {
+        try secrets.delete()
+        keyIsSet = readKey() != nil
+        await start()
+    }
+
+    /// Reads `runpod.status` (user action or opening the panel only: never polled).
+    public func refreshRunPodStatus() async {
+        guard let service = renderService else {
+            runpodStatus = .idle
+            return
+        }
+        guard capabilities.contains(BridgeCapability.runpodStatus) else {
+            runpodStatus = .unsupported
+            return
+        }
+        runpodStatus = .loading
+        do {
+            runpodStatus = .loaded(try await service.runpodStatus())
+        } catch {
+            runpodStatus = .failed(EngineSession.describe(error))
         }
     }
 
@@ -238,6 +414,10 @@ public final class EngineSession {
 
     /// A technical, non-localized description of a bridge error (shown as detail under a localized title).
     public nonisolated static func describe(_ error: any Error) -> String {
+        SecretRedactor.redact(rawDescription(error))
+    }
+
+    private nonisolated static func rawDescription(_ error: any Error) -> String {
         guard let bridge = error as? BridgeError else { return String(describing: error) }
         switch bridge {
         case .engineNotFound(let message):

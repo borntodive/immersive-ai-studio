@@ -9,29 +9,45 @@ struct RenderView: View {
     let project: ProjectSummary
     @Bindable var session: RenderSession
     @State private var confirmCancel = false
+    @State private var showApproval = false
 
     private var brief: BriefReadiness? { model.briefReadiness(project.id) }
 
     var body: some View {
         Form {
-            OptionsSection(session: session, briefDeliveries: brief?.deliveries ?? [])
+            OptionsSection(session: session, briefDeliveries: brief?.deliveries ?? [],
+                           keyIsSet: model.engine.keyIsSet)
             if let brief {
                 PreflightSection(model: model, project: project, issues: session.preflight(brief))
             }
             EstimateSection(session: session, refresh: { if let brief { session.refreshEstimate(brief) } })
             Section {
                 HStack {
-                    Button {
-                        guard let brief else { return }
-                        Task { await session.start(brief) }
-                    } label: {
-                        Label(L("render.start"), systemImage: "play.fill")
-                            .frame(minWidth: 180)
+                    if session.settings.choosesPaid {
+                        // Paid: the sheet shows the estimate and holds the only "Approva e spendi".
+                        Button {
+                            showApproval = true
+                        } label: {
+                            Label(L("render.paid.review"), systemImage: "eurosign.circle")
+                                .frame(minWidth: 180)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .disabled(session.phase.isActive || model.render.hasActiveRun
+                                  || model.engine.renderService == nil)
+                    } else {
+                        Button {
+                            guard let brief else { return }
+                            Task { await session.start(brief) }
+                        } label: {
+                            Label(L("render.start"), systemImage: "play.fill")
+                                .frame(minWidth: 180)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .keyboardShortcut("r", modifiers: .command)
+                        .disabled(brief.map { !session.canStart($0) } ?? true)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .keyboardShortcut("r", modifiers: .command)
-                    .disabled(brief.map { !session.canStart($0) } ?? true)
                     if session.phase.isActive {
                         Button(role: .destructive) { confirmCancel = true } label: {
                             Label(L("render.cancel"), systemImage: "stop.fill")
@@ -59,7 +75,10 @@ struct RenderView: View {
             Button(L("render.cancel.confirm.action"), role: .destructive) { Task { await session.cancel() } }
             Button(L("render.cancel.confirm.keep"), role: .cancel) {}
         } message: {
-            Text(L("render.cancel.confirm.message"))
+            Text(session.isPaidRun ? L("render.cancel.confirm.paidMessage") : L("render.cancel.confirm.message"))
+        }
+        .sheet(isPresented: $showApproval, onDismiss: { session.discardQuote() }) {
+            ApprovalSheet(model: model, project: project, session: session)
         }
     }
 
@@ -74,24 +93,40 @@ struct RenderView: View {
 private struct OptionsSection: View {
     @Bindable var session: RenderSession
     let briefDeliveries: [String]
+    let keyIsSet: Bool
 
     var body: some View {
         Section(L("render.options")) {
+            Picker(L("render.destination"), selection: Binding(get: { session.settings.gpu },
+                                                               set: { session.settings.setGPU($0) })) {
+                Text(L("render.destination.local")).tag(RenderDestination.local)
+                Text(L("render.destination.runpod")).tag(RenderDestination.runpod)
+                    .selectionDisabled(!session.runpodRenderAvailable)
+            }
+            .disabled(session.phase.isActive)
+            Picker(L("render.audio"), selection: $session.settings.audio) {
+                Text(L("render.audio.local")).tag(AudioDestination.local)
+                Text(L("render.audio.runpod")).tag(AudioDestination.runpod)
+                    .selectionDisabled(!session.runpodAudioAvailable)
+            }
+            .disabled(session.phase.isActive)
+            if !session.runpodRenderAvailable || !session.runpodAudioAvailable {
+                Text(keyIsSet ? L("render.runpod.unavailable") : L("render.runpod.noKey"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Picker(L("render.quality"), selection: Binding(get: { session.settings.quality },
                                                            set: { session.settings.setQuality($0) })) {
                 Text(L("render.quality.preview")).tag(RunQuality.preview)
-                Text(L("render.quality.draft")).tag(RunQuality.draft)
+                    .selectionDisabled(session.settings.gpu == .runpod)
+                Text(session.settings.gpu == .runpod ? L("render.quality.draftRunPod") : L("render.quality.draft"))
+                    .tag(RunQuality.draft)
+                Text(L("render.quality.cinematic")).tag(RunQuality.cinematic)
+                    .selectionDisabled(!session.runpodRenderAvailable)
             }
             .disabled(session.phase.isActive)
-            LabeledContent(L("render.quality.cinematic")) {
-                Text(L("render.laterVersion")).foregroundStyle(.secondary)
-            }
-            .foregroundStyle(.secondary)
-            LabeledContent(L("render.destination")) {
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(L("render.destination.local"))
-                    Text(L("render.destination.runpod")).foregroundStyle(.secondary).font(.caption)
-                }
+            if session.settings.quality == .cinematic {
+                Text(L("render.quality.cinematic.note")).font(.caption).foregroundStyle(.secondary)
             }
             Picker(L("render.preset"), selection: Binding(get: { session.settings.preset },
                                                           set: { session.settings.apply($0) })) {
@@ -233,9 +268,17 @@ private struct EstimateSection: View {
             } else if let e = session.estimate {
                 LabeledContent(L("render.estimate.cost")) {
                     if e.spendsMoney {
-                        Text(L("render.estimate.paid \(Format.eur(e.totalEUR))")).foregroundStyle(.red)
+                        Text(L("render.estimate.paid \(Format.eurPrecise(e.totalEUR))")).foregroundStyle(.orange)
                     } else {
                         Text(L("render.estimate.free \(Format.eur(0))"))
+                    }
+                }
+                if e.spendsMoney {
+                    ForEach(EstimateRows.rows(e), id: \.name) { row in
+                        LabeledContent(row.label, value: row.value)
+                    }
+                    if e.audioUncalibrated {
+                        Text(L("approval.uncalibrated")).font(.caption).foregroundStyle(.orange)
                     }
                 }
                 if let frames = e.frames {
@@ -429,30 +472,64 @@ private struct OutcomeSection: View {
                 }
                 if state == .passed {
                     Button(L("render.outcome.showOutput")) { model.detailTab = .output }
+                } else if session.isPaidRun {
+                    Text(L("render.paid.newApproval")).font(.caption).foregroundStyle(.secondary)
                 }
             }
         case .failed(let failure):
             Section(L("render.outcome")) {
-                Label(text(failure), systemImage: "xmark.octagon.fill").foregroundStyle(.red)
-                if case .bridge(let detail) = failure {
+                Label(FailureText.text(failure), systemImage: "xmark.octagon.fill").foregroundStyle(.red)
+                if let detail = failure.detail {
                     Text(detail).font(.caption.monospaced()).textSelection(.enabled)
                 }
-                if case .briefInvalid(let detail) = failure {
-                    Text(detail).font(.caption.monospaced()).textSelection(.enabled)
+                if session.isPaidRun || failure == .approvalStale {
+                    Text(L("render.paid.newApproval")).font(.caption).foregroundStyle(.secondary)
                 }
             }
         default:
             EmptyView()
         }
+        if let remote = session.remoteOutcome {
+            RemoteOutcomeSection(remote: remote)
+        }
     }
+}
 
-    private func text(_ failure: RenderFailure) -> String {
+/// Italian messages of the run failures (keys from `RenderFailure.messageKey`).
+enum FailureText {
+    static func text(_ failure: RenderFailure) -> String {
         switch failure {
-        case .paidRefused: return L("render.failure.paid")
         case .runActive(let runID): return L("render.failure.runActive \(runID ?? "?")")
-        case .briefInvalid: return L("render.failure.briefInvalid")
-        case .engineEnded: return L("render.failure.engineEnded")
-        case .bridge: return L("render.failure.bridge")
+        case .approvalExceeded(let total?):
+            return L("render.failure.approvalExceeded") + " " + L("render.failure.newTotal \(Format.eurPrecise(total))")
+        default: return L(String.LocalizationValue(failure.messageKey))
+        }
+    }
+}
+
+/// `run.finished.remote`: what the remote cancel stopped and billed.
+private struct RemoteOutcomeSection: View {
+    let remote: RemoteCancelOutcome
+
+    var body: some View {
+        Section(L("remote.title")) {
+            if remote.cancelled.isEmpty && remote.notCancelled.isEmpty {
+                Text(L("remote.nothing")).foregroundStyle(.secondary)
+            }
+            ForEach(Array(remote.cancelled.enumerated()), id: \.offset) { _, job in
+                LabeledContent(L("remote.cancelled \(job.kind)")) {
+                    Text(L("remote.billed \(Format.eurPrecise(job.costEUR ?? 0)) \(Format.number(Double(job.billedMS ?? 0) / 1000))"))
+                }
+            }
+            ForEach(Array(remote.notCancelled.enumerated()), id: \.offset) { _, job in
+                VStack(alignment: .leading) {
+                    Text(L("remote.notCancelled \(job.kind)")).foregroundStyle(.orange)
+                    if let error = job.error { Text(error).font(.caption.monospaced()).foregroundStyle(.secondary) }
+                }
+            }
+            if let settled = remote.settledEUR {
+                LabeledContent(L("remote.settled"), value: Format.eurPrecise(settled))
+            }
         }
     }
 }

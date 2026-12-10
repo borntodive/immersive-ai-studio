@@ -2,8 +2,8 @@
 
 App nativa SwiftUI (macOS 15+, Apple Silicon) che pilota il motore Python solo tramite il processo
 figlio `ias serve` (vedi `docs/SERVE.md` e `docs/adr/0008-app-macos.md`). L'app non legge mai lo store
-SQLite del motore e, fino a T6, avvia il motore senza `RUNPOD_API_KEY` né variabili `IAS_RUNPOD_*`:
-dall'app non è possibile alcuna spesa.
+SQLite del motore. La chiave RunPod passa al motore solo se il motore supporta il protocollo 1.3.0
+(vedi "RunPod e spesa"); ogni spesa parte solo da "Approva e spendi".
 
 ## Struttura
 
@@ -52,9 +52,9 @@ esportare `IAS_ENGINE`.
 
 Ogni progetto ha tre sezioni: **Brief**, **Render**, **Output**.
 
-* **Render**: qualità anteprima (ray-caster) o bozza (Blender), sempre su questo Mac e gratis.
-  Cinematografica e RunPod sono visibili ma disattivati fino a T6: il tipo delle opzioni non può
-  esprimere né `gpu: runpod` né `approval`, e se una stima risultasse a pagamento l'avvio è rifiutato.
+* **Render**: qualità anteprima (ray-caster) o bozza (Blender) su questo Mac, gratis; se una stima
+  di un avvio gratuito risultasse a pagamento l'avvio è rifiutato. RunPod e cinematografica: vedi
+  "RunPod e spesa (T6)".
   Formati: `flat_2d` di predefinito, gli altri formati del brief selezionabili. Velocità "Rapida"
   (anteprima: risoluzione 50 %, 12 fps, senza anti-aliasing: un run di Saturno con cartella di lavoro vuota ha richiesto 45 s, stima esclusa),
   "Completa" (risoluzione piena, fps del brief) o personalizzata. Prima di partire: motore attivo,
@@ -70,6 +70,63 @@ Ogni progetto ha tre sezioni: **Brief**, **Render**, **Output**.
   (`archive: true` su `run.start`, percorso dell'archivio), `run.stage.started`, `run.log` (coda del
   log), `run.job.latest_frame` (miniatura). Con un motore 1.1.0 queste parti semplicemente mancano:
   il log mostra "non disponibile" e l'output è visibile solo per i run della sessione.
+
+## RunPod e spesa (T6)
+
+* **Chiave**: solo nel Portachiavi (password generica, servizio `studio.immersive.ai.mac`, account
+  `RUNPOD_API_KEY`), tramite il protocollo `SecretStore`. Con `IAS_SUPPORT_DIR` impostato l'app usa
+  invece il file `runpod-api-key.secret` (permessi 0600) in quella cartella e non tocca mai il
+  Portachiavi vero. Le Impostazioni mostrano solo "impostata / non impostata"; il campo non conserva
+  il valore. La chiave non finisce mai in `settings.json`, nei log o nei messaggi d'errore (i testi
+  mostrati passano da `SecretRedactor`).
+* **Impostazioni RunPod** (in `settings.json`): endpoint render e audio, prezzo al secondo render e
+  audio, tetto mensile (predefinito 100 EUR, inviato come `monthly_cap` a `estimate`, `run.start` e
+  `spend.month`). Ogni modifica, compresa la chiave, riavvia il motore; mai con un run attivo.
+* **Consegna della chiave**: il motore parte sempre senza chiave e senza variabili `IAS_RUNPOD_*`
+  (anche quelle ereditate dall'ambiente dell'app restano scartate). Se il suo `hello` annuncia
+  `run.audio` e la chiave è impostata, l'app lo ferma e lo riavvia con `RUNPOD_API_KEY`,
+  `IAS_RUNPOD_ENDPOINT`, `IAS_RUNPOD_AUDIO_ENDPOINT`, `IAS_RUNPOD_EUR_PER_S`,
+  `IAS_RUNPOD_AUDIO_EUR_PER_S`. Un motore 1.2.0 non riceve mai la chiave e le scelte a pagamento
+  restano spente.
+* **Render**: "Dove" (questo Mac / RunPod), "Audio" (voce di sistema e musica procedurale, gratis /
+  RunPod), qualità anteprima, bozza o cinematografica (solo RunPod). L'app invia sempre `gpu` e, con
+  un motore 1.3.0, `audio` (un motore 1.2.0 rifiuterebbe il parametro). L'avvio gratuito manda
+  `gpu: local`, `audio: local` e mai `approval`, anche con la chiave configurata.
+* **Approva e spendi**: il foglio mostra secondi GPU ed EUR di voce, musica e render, totale, già speso
+  per questo run, avviso "stima non calibrata", spesa del mese (registro + fatturazione RunPod) e
+  residuo da `spend.month`. Il pulsante è attivo solo se: motore 1.3.0 con `render.runpod` /
+  `audio.runpod` per le scelte fatte, `within_caps`, `runpod_status == ok`, totale entro il residuo,
+  brief salvato e validato, per la cinematografica `approval: approved` nel brief (che l'app non
+  scrive mai: si imposta nell'editor). Altrimenti mostra ogni motivo. La stima è legata ai byte del
+  brief salvato, alle opzioni e all'avvio del motore: ogni modifica la annulla. Un clic = un solo
+  `run.start` con `approval.approved_total_eur` uguale al totale mostrato; la stima viene consumata
+  dal clic, quindi dopo un run fallito, bloccato o annullato servono una nuova stima e un nuovo clic.
+* **Annullamento** di un run a pagamento (anche uscendo dall'app): la conferma dice che il job remoto
+  viene fermato e il tempo già usato addebitato; l'esito di `run.finished.remote` appare sotto il run.
+* **Stato RunPod** (Impostazioni): `runpod.status`, letto all'apertura del pannello o con "Verifica",
+  mai in automatico. Un'immagine con freschezza `null` appare "non verificabile", mai in verde.
+
+### Motore finto (prove a schermo senza spesa)
+
+`Tests/Support/stub_engine.py` parla il protocollo 1.3.0 (o 1.2.0) su stdin/stdout, non usa la rete
+e non spende. Come il motore vero annuncia `render.runpod` / `audio.runpod` solo con chiave ed
+endpoint nell'ambiente. Registra ogni richiesta in `<workdir>/stub-requests.jsonl` (mai il valore
+della chiave). Scenari con `IAS_STUB_SCENARIO` (o una riga `# stub-scenario: <nome>` nel brief):
+`paid_ok` (stima, approvazione, avanzamento, completato), `not_configured`, `over_budget`,
+`billing_unavailable`, `approval_exceeded`, `over_caps`, `billing_error` (spesa RunPod non leggibile),
+`cancel` (run lento; l'annullamento riporta `run.finished.remote`). `IAS_STUB_PROTOCOL=1.2.0` simula
+un motore senza `run.audio`; `IAS_STUB_STEP_S` regola la velocità.
+
+```sh
+Scripts/make-app.sh
+PROVA=$(mktemp -d)
+IAS_SUPPORT_DIR="$PROVA" IAS_ENGINE="$PWD/Tests/Support/stub_engine.py" IAS_STUB_SCENARIO=cancel \
+  .build/app/ImmersiveAIStudio.app/Contents/MacOS/ImmersiveAIStudio
+```
+
+Poi in Impostazioni › RunPod: una chiave palesemente finta (per esempio `sk-FAKE-prova`), endpoint
+qualsiasi, Applica. Lo usano anche i test automatici (`StubContractTests`, `StubEngineSessionTests`)
+attraverso il vero `BridgeClient`.
 
 **Strumenti esterni.** Lanciata dal Finder l'app non ha il `PATH` della shell: al motore passa il
 `PATH` con `/opt/homebrew/bin` e `/usr/local/bin` aggiunti e `IAS_BLENDER` (Blender scelto nelle
