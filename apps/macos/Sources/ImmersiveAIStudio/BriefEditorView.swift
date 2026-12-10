@@ -18,7 +18,7 @@ struct BriefEditorView: View {
             HSplitView {
                 BriefFormView(editor: editor, availablePlugins: model.engine.plugins,
                               engineReady: model.engine.service != nil)
-                    .frame(minWidth: 320, idealWidth: 380, maxWidth: 520)
+                    .frame(minWidth: 320, idealWidth: 380, maxWidth: 520, maxHeight: .infinity)
                 VSplitView {
                     YAMLTextView(text: $editor.text, caret: caret)
                         .frame(minHeight: 220)
@@ -33,8 +33,10 @@ struct BriefEditorView: View {
                     }
                     .frame(minHeight: 110, idealHeight: 170)
                 }
-                .frame(minWidth: 420)
+                .frame(minWidth: 420, maxHeight: .infinity)
             }
+            // Fill the detail area even when the form shows a compact placeholder (invalid YAML).
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .navigationTitle(project.title)
         .navigationSubtitle(editor.isDirty ? L("editor.subtitle.unsaved \(project.url.lastPathComponent)")
