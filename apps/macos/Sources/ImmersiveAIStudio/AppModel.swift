@@ -1,0 +1,170 @@
+import AppKit
+import Foundation
+import IASBridge
+import Observation
+import StudioKit
+
+/// Composition root of the app state: project list, engine session and open brief editors.
+@MainActor
+@Observable
+final class AppModel {
+    enum Alert: Identifiable {
+        case message(title: String, detail: String)
+        case confirmRemove(UUID)
+
+        var id: String {
+            switch self {
+            case .message(let title, let detail): return "m:\(title):\(detail)"
+            case .confirmRemove(let id): return "r:\(id)"
+            }
+        }
+    }
+
+    let library: ProjectLibrary
+    let engine: EngineSession
+    private(set) var selection: UUID?
+    private(set) var editors: [UUID: BriefEditorModel] = [:]
+    private(set) var openErrors: [UUID: String] = [:]
+    var alert: Alert?
+
+    init(library: ProjectLibrary = ProjectLibrary(), engine: EngineSession = EngineSession()) {
+        self.library = library
+        self.engine = engine
+        engine.onReady = { [weak self] service in self?.engineBecameReady(service) }
+    }
+
+    var selectedEditor: BriefEditorModel? { selection.flatMap { editors[$0] } }
+    var hasUnsavedChanges: Bool { editors.values.contains { $0.isDirty } }
+
+    func isDirty(_ id: UUID) -> Bool { editors[id]?.isDirty ?? false }
+
+    // MARK: - Selection and editors
+
+    func select(_ id: UUID?) {
+        selection = id
+        guard let id else { return }
+        library.refresh(id)
+        openEditorIfNeeded(id)
+        editors[id]?.syncWithDisk()
+    }
+
+    private func openEditorIfNeeded(_ id: UUID) {
+        guard editors[id] == nil, let project = library.project(id), project.exists else { return }
+        let engine = self.engine
+        let validator = BriefValidator(service: { engine.service })
+        validator.onResult = { [weak self] result in self?.library.record(result, for: id) }
+        do {
+            editors[id] = try BriefEditorModel(fileURL: project.url, validator: validator)
+            openErrors[id] = nil
+        } catch BriefFileError.notUTF8 {
+            openErrors[id] = L("editor.openFailed.notUTF8")
+        } catch {
+            openErrors[id] = String(describing: error)
+        }
+    }
+
+    func syncAllWithDisk() {
+        library.refresh()
+        for editor in editors.values { editor.syncWithDisk() }
+    }
+
+    // MARK: - Project list
+
+    func addBriefs(_ urls: [URL]) {
+        var last: UUID?
+        for url in urls {
+            do {
+                last = try library.add(url)
+            } catch {
+                alert = .message(title: L("alert.addFailed.title"), detail: String(describing: error))
+            }
+        }
+        if let last { select(last) }
+        validateUnknownProjects()
+    }
+
+    func createBrief(at url: URL) {
+        let id = BriefTemplate.productionID(fromFileName: url.lastPathComponent)
+        let name = url.deletingPathExtension().lastPathComponent
+        do {
+            try Data(BriefTemplate.text(id: id, name: name).utf8).write(to: url, options: .atomic)
+        } catch {
+            alert = .message(title: L("alert.createFailed.title"), detail: String(describing: error))
+            return
+        }
+        addBriefs([url])
+    }
+
+    func requestRemove(_ id: UUID) {
+        if isDirty(id) {
+            alert = .confirmRemove(id)
+        } else {
+            remove(id)
+        }
+    }
+
+    func remove(_ id: UUID) {
+        editors[id]?.validator.cancel()
+        editors[id] = nil
+        openErrors[id] = nil
+        if selection == id { selection = nil }
+        do {
+            try library.remove(id)
+        } catch {
+            alert = .message(title: L("alert.removeFailed.title"), detail: String(describing: error))
+        }
+    }
+
+    // MARK: - Saving
+
+
+    func saveSelected(overwrite: Bool = false) {
+        guard let editor = selectedEditor, let id = selection, editor.isDirty || overwrite else { return }
+        do {
+            try editor.save(overwrite: overwrite)
+            library.refresh(id)
+        } catch BriefFileError.changedOnDisk {
+            // The editor shows the conflict banner (reload or overwrite).
+        } catch {
+            alert = .message(title: L("alert.saveFailed.title"), detail: String(describing: error))
+        }
+    }
+
+    func reloadSelected() {
+        guard let editor = selectedEditor else { return }
+        do {
+            try editor.reloadFromDisk()
+        } catch {
+            alert = .message(title: L("alert.reloadFailed.title"), detail: String(describing: error))
+        }
+    }
+
+    // MARK: - Engine
+
+    func startEngine() async {
+        await engine.start()
+        if engine.service == nil {
+            // Without an engine every open editor shows "motore non disponibile".
+            for editor in editors.values { editor.validator.revalidate() }
+        }
+    }
+
+    func setEnginePath(_ url: URL?) async {
+        do {
+            try await engine.setEnginePath(url)
+        } catch {
+            alert = .message(title: L("alert.settingsFailed.title"), detail: String(describing: error))
+        }
+    }
+
+    private func engineBecameReady(_ service: any EngineService) {
+        for editor in editors.values { editor.validator.revalidate() }
+        validateUnknownProjects()
+    }
+
+    private func validateUnknownProjects() {
+        guard let service = engine.service else { return }
+        let library = self.library
+        Task { await library.validateUnknown(using: service) }
+    }
+}
