@@ -166,8 +166,8 @@ worker (~40 min, gratis) prima di un job a pagamento.
 | T2 | Ponte `ias serve` + schema e test del contratto | completato (PR #25) | no |
 | T3a | Audio a pagamento, lato motore: client job RunPod condiviso con il render, provider remoti voce e musica, saldo per ID del job remoto anche nell'hub, cache audio per contenuto, stima divisa per voce/musica/render, tetto di spesa approvato per run, ponte 1.1.0 | completato (PR #28; test di contratto client↔worker in PR #29) | sì (tocca `render/runpod.py`) |
 | T3b | Audio a pagamento, lato worker: handler `voice_design`/`tts`/`music`, immagine `ias-audio-worker` con pesi inclusi a revisione fissata, workflow con sola build sui PR e deploy manuale, endpoint dedicato | completato (PR #27); deploy e provino reale in attesa dell'ok di Andrea | immagine audio nuova |
-| T4a | Pacchetto SwiftPM `apps/macos/`, client del ponte `ias serve` (processo figlio, JSON-lines, eventi, versione del protocollo), ricerca del motore, test contro il motore reale, job CI macOS | in corso | no |
-| T4b | Schermata Progetti ed Editor brief (form + YAML affiancati, validazione live via ponte) | in corso | no |
+| T4a | Pacchetto SwiftPM `apps/macos/`, client del ponte `ias serve` (processo figlio, JSON-lines, eventi, versione del protocollo), ricerca del motore, test contro il motore reale, job CI macOS | completato (PR #30, da unire) | no |
+| T4b | Schermata Progetti ed Editor brief (form + YAML affiancati, validazione live via ponte) | completato (PR #31, da unire) | no |
 | T5 | Render dall'app: preview, draft locale Metal con progresso per frame e annullamento (callback di fase e di frame nella pipeline, annullamento del job RunPod remoto), `archive_exports` collegato a CLI e ponte, player, report QA | da fare | sì |
 | T6 | RunPod nell'app: Keychain, stima calibrata, "Approva e spendi", spesa reale, freschezza immagine | da fare | no |
 | T7 | Provini voce/musica e rigenerazione della singola battuta | da fare | no |
@@ -259,6 +259,7 @@ processo figlio parte senza `RUNPOD_API_KEY` e senza variabili `IAS_RUNPOD_*`: d
 | 2026-12-09 | T3: il tetto passato dal ponte al motore è cumulativo per `run_id`: spesa già saldata + importo approvato × 1,01 + 0,01 EUR. Un errore di un job audio remoto chiude il run come errore, con il costo registrato. I provider remoti non entrano nell'impronta del run: i `run_id` esistenti non cambiano. |
 | 2026-12-09 | T3: stima audio non calibrata: 0,0005 EUR/s con margine 2×, parametri modificabili via `IAS_*`. |
 | 2026-12-10 | T4: YAML come fonte di verità del brief, form come vista con modifiche mirate del testo; Yams 6.3.0 (MIT) solo in lettura; bootstrap `uv` dell'ambiente rinviato a T9; colonne "ultimo render" e "spesa" dei Progetti rinviate a T5. |
+| 2026-12-10 | T4: editor YAML basato su `NSTextView` (sostituzioni automatiche di virgolette e trattini disattivate, posizionamento del cursore per riga). Un client del ponte guida un solo processo; per riprovare dopo un errore se ne crea uno nuovo. Senza `IAS_ENGINE` i test di contratto Swift falliscono, non vengono saltati. |
 | 2026-12-09 | Misura su M1 Pro: draft 960×540 con mappe reali ≈ 6,5 s/frame su Cycles Metal (Blender 5.3.0). |
 
 Limiti noti da chiudere nei task successivi:
@@ -273,6 +274,10 @@ Limiti noti da chiudere nei task successivi:
 * RunPod conserva il risultato di un job 30 minuti dopo il completamento: se il processo locale muore
   e riparte più tardi, quel blocco va ripagato. Mitigazione possibile in seguito: uscita su storage
   esterno (servizio in più, serve l'ok di Andrea).
+* App: il bundle delle risorse SwiftPM sta nella radice del `.app` (lì lo cerca `Bundle.module`): impedisce
+  la firma del codice, da sistemare in T9.
+* App: non ancora provati a schermo "Nuovo brief", "Aggiungi brief…" (pannello di sistema), Impostazioni,
+  salvataggio con ⌘S e avviso di conflitto su disco; la logica è coperta dai test.
 * `tests/test_worker_paths.py` fallisce se il percorso del repo contiene spazi (difetto del test).
 
 Costi del deploy audio (verificati sulla documentazione il 2026-12-09): archiviazione e traffico delle
