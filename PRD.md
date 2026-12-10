@@ -297,6 +297,9 @@ Limiti noti:
 - Alla chiusura il server aspetta 15 s per run; un annullamento remoto lento può finire dopo. I registri su disco tengono i conti giusti per il run successivo.
 - Un annullamento durante la copia in archivio segna come annullato un run già riuscito.
 - Un job RunPod il cui id non è ancora salvato su disco non può essere annullato.
+- **Da chiudere in T6, prima di accendere RunPod nell'app**: l'annullamento remoto agisce su ogni job audio `submitted` del registro condiviso della cartella di lavoro. L'app usa una sola cartella per tutti i progetti: annullare un run potrebbe fermare e addebitare un job pagato di un altro run interrotto, che andava riagganciato. Oggi è inerte (il motore parte senza chiave). Stessa scadenza per l'annullamento durante la copia in archivio.
+- Crash della lettura del log corretto spostando l'attesa in una funzione separata; causa di fondo nel runtime Swift non identificata.
+- CI di #33 gira con il motore 1.1.0 finché #32 non è unito: l'app contro 1.2.0 è provata solo in locale.
 - Non provati a schermo: archivio delle versioni dall'app, pannello Log aperto, conferma di chiusura con render attivo, Impostazioni (Blender/ffmpeg). L'audio del video non è stato ascoltato (la traccia AAC è presente nel file).
 
 ## 13. App macOS – decisioni
