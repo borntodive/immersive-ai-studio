@@ -102,7 +102,7 @@ import Testing
                   workdirs: Recorder<URL>? = nil, failStart: Bool = false) -> EngineLauncher {
         EngineLauncher(
             locate: locate,
-            makeService: { _, workdir in
+            makeService: { _, workdir, _ in
                 workdirs?.append(workdir)
                 return engine
             },

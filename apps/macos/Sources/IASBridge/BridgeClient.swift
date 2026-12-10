@@ -82,7 +82,7 @@ public enum EngineLocator {
 ///   read from the Keychain. Environment values are never logged.
 /// - Cancelling a caller's task fails only that call with `CancellationError`; the channel stays
 ///   usable and the late reply, if any, is dropped.
-public actor BridgeClient: EngineService {
+public actor BridgeClient: RenderService {
     /// Deadline of a request unless the caller's initializer sets another.
     public static let defaultRequestTimeout: Duration = .seconds(60)
     /// How long `shutdown()` lets the server finish (it may wait up to 15 s for active runs to stop)
@@ -104,6 +104,8 @@ public actor BridgeClient: EngineService {
     private var startTask: Task<HelloResult, any Error>?
     private var shutdownTask: Task<Void, Never>?
     private var isShutDown = false
+    /// Capabilities announced by `hello` at startup (gates the 1.2.0 calls and parameters).
+    private var capabilities: Set<String> = []
 
     public init(command: EngineCommand, workdir: URL, environment: [String: String]? = nil) {
         self.init(command: command, workdir: workdir, environment: environment,
@@ -181,9 +183,70 @@ public actor BridgeClient: EngineService {
     /// untyped result). A server error becomes `.server(code:message:data:)`; a result that does
     /// not decode as `R` becomes `.malformedMessage`.
     public func call<R: Decodable & Sendable>(_ method: String, params: JSONValue?) async throws -> R {
+        try await call(method, params: params, timeout: requestTimeout)
+    }
+
+    /// Same as `call(_:params:)` with a deadline for this call only.
+    public func call<R: Decodable & Sendable>(_ method: String, params: JSONValue?, timeout: Duration) async throws -> R {
         let connection = try await connectionForCall()
-        let line = try await connection.request(method: method, params: params, timeout: requestTimeout)
+        let line = try await connection.request(method: method, params: params, timeout: timeout)
         return try Self.decodeResult(line, method: method)
+    }
+
+    // MARK: - Runs
+
+    /// Deadlines of the run calls. `estimate` times the production (TTS of every line) and can take
+    /// tens of seconds; `run.start` of a free run answers at once but builds the pipeline first.
+    public enum RunTimeouts {
+        public static let estimate: Duration = .seconds(300)
+        public static let start: Duration = .seconds(300)
+        public static let query: Duration = .seconds(30)
+        public static let archive: Duration = .seconds(600)
+    }
+
+    public func estimate(_ options: RunOptions) async throws -> RunEstimate {
+        try await call("estimate", params: options.estimateParams(), timeout: RunTimeouts.estimate)
+    }
+
+    public func startRun(_ options: RunOptions) async throws -> RunStartResult {
+        _ = try await start()
+        return try await call("run.start", params: options.startParams(capabilities: capabilities),
+                              timeout: RunTimeouts.start)
+    }
+
+    public func runStatus(_ runID: String) async throws -> RunStatus {
+        try await call("run.status", params: .object(["run_id": .string(runID)]), timeout: RunTimeouts.query)
+    }
+
+    public func cancelRun(_ runID: String) async throws -> RunCancelResult {
+        try await call("run.cancel", params: .object(["run_id": .string(runID)]), timeout: RunTimeouts.query)
+    }
+
+    public func runOutputs(_ runID: String) async throws -> RunOutputs {
+        try await call("run.outputs", params: .object(["run_id": .string(runID)]), timeout: RunTimeouts.query)
+    }
+
+    public func spendMonth() async throws -> MonthSpend {
+        try await call("spend.month", params: nil, timeout: RunTimeouts.query)
+    }
+
+    public func listRuns(productionID: String?, limit: Int?) async throws -> [RunRecord] {
+        try await require(BridgeCapability.runsList)
+        var params: [String: JSONValue] = [:]
+        if let productionID { params["production_id"] = .string(productionID) }
+        if let limit { params["limit"] = .int(limit) }
+        let list: RunList = try await call("runs.list", params: .object(params), timeout: RunTimeouts.query)
+        return list.runs
+    }
+
+    public func archiveRun(_ runID: String) async throws -> RunArchiveResult {
+        try await require(BridgeCapability.runArchive)
+        return try await call("run.archive", params: .object(["run_id": .string(runID)]), timeout: RunTimeouts.archive)
+    }
+
+    private func require(_ capability: String) async throws {
+        _ = try await start()
+        guard capabilities.contains(capability) else { throw BridgeError.unsupported(capability: capability) }
     }
 
     /// Asks the server to exit, closes its stdin, waits (up to the shutdown grace), and stops it
@@ -239,6 +302,7 @@ public actor BridgeClient: EngineService {
             await stop(transport, connection: connection, closing: error)
             throw error
         }
+        capabilities = Set(hello.capabilities)
         return hello
     }
 
