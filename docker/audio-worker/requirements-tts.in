@@ -1,0 +1,18 @@
+# Environment of the audio worker's handler process (Qwen3-TTS + RunPod SDK).
+# ACE-Step 1.5 lives in its own env (its upstream uv.lock); see Dockerfile.
+# Lock (free: resolves metadata only, no wheel is installed), from docker/audio-worker/:
+#   uv pip compile requirements-tts.in --python-platform x86_64-manylinux_2_28 --python-version 3.11 \
+#     --index https://download.pytorch.org/whl/cu128 --default-index https://pypi.org/simple \
+#     --index-strategy unsafe-best-match --generate-hashes --no-header -o requirements-tts.txt
+# torch matches ACE-Step's lock (2.10.0+cu128) so both envs share the CUDA wheels (hardlinked).
+torch==2.10.0+cu128
+torchaudio==2.10.0+cu128
+qwen-tts==0.1.1
+runpod==1.9.1
+soundfile>=0.12
+# immersive-ai-studio's own runtime deps (the package is installed with --no-deps)
+pydantic>=2.6
+numpy>=1.26
+pillow>=10
+pyyaml>=6
+jsonschema>=4.20
