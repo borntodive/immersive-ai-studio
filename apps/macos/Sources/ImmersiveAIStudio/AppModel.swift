@@ -20,8 +20,16 @@ final class AppModel {
         }
     }
 
+    /// Sections of a project's detail area.
+    enum DetailTab: String, CaseIterable, Identifiable {
+        case brief, render, output
+        var id: String { rawValue }
+    }
+
     let library: ProjectLibrary
     let engine: EngineSession
+    let render: RenderCenter
+    var detailTab: DetailTab = .brief
     private(set) var selection: UUID?
     private(set) var editors: [UUID: BriefEditorModel] = [:]
     private(set) var openErrors: [UUID: String] = [:]
@@ -30,8 +38,51 @@ final class AppModel {
     init(library: ProjectLibrary = ProjectLibrary(), engine: EngineSession = EngineSession()) {
         self.library = library
         self.engine = engine
+        self.render = RenderCenter(access: .session(engine))
         engine.onReady = { [weak self] service in self?.engineBecameReady(service) }
+        render.productionIDOf = { [weak self] id in self?.productionID(of: id) }
     }
+
+    /// The production id of a project: from the open editor's text, else from the file.
+    func productionID(of id: UUID) -> String? {
+        editors[id]?.fields.productionID ?? library.project(id)?.productionID
+    }
+
+    /// What the render screen needs to know about a project's brief.
+    func briefReadiness(_ id: UUID) -> BriefReadiness? {
+        guard let project = library.project(id) else { return nil }
+        let editor = editors[id]
+        let validation: BriefReadiness.Validation
+        if let result = editor?.validator.lastResult {
+            let errors = result.issues.filter { $0.severity == .error }.count
+            validation = result.valid && errors == 0 ? .valid : .invalid(errors: max(errors, 1))
+        } else {
+            switch project.status {
+            case .valid: validation = .valid
+            case .invalid(let errors, _): validation = .invalid(errors: max(errors, 1))
+            case .unknown, .unreadable: validation = .unknown
+            }
+        }
+        return BriefReadiness(url: project.url, productionID: productionID(of: id),
+                              hasUnsavedChanges: editor?.isDirty ?? false, validation: validation,
+                              deliveries: editor?.fields.deliveries.value ?? [])
+    }
+
+    /// Saves the brief of `id` (used by the render screen's "save first").
+    func save(_ id: UUID) {
+        guard let editor = editors[id], editor.isDirty else { return }
+        do {
+            try editor.save(overwrite: false)
+            library.refresh(id)
+        } catch BriefFileError.changedOnDisk {
+            selection = id
+            detailTab = .brief  // the editor shows the conflict banner
+        } catch {
+            alert = .message(title: L("alert.saveFailed.title"), detail: String(describing: error))
+        }
+    }
+
+    var hasActiveRun: Bool { render.hasActiveRun }
 
     var selectedEditor: BriefEditorModel? { selection.flatMap { editors[$0] } }
     var hasUnsavedChanges: Bool { editors.values.contains { $0.isDirty } }
@@ -104,6 +155,11 @@ final class AppModel {
     }
 
     func remove(_ id: UUID) {
+        if render.activeRun?.projectID == id {
+            alert = .message(title: L("alert.removeRunning.title"), detail: L("alert.removeRunning.message"))
+            return
+        }
+        render.removeSession(for: id)
         editors[id]?.validator.cancel()
         editors[id] = nil
         openErrors[id] = nil
@@ -142,6 +198,8 @@ final class AppModel {
     // MARK: - Engine
 
     func startEngine() async {
+        guard !render.hasActiveRun else { return }  // restarting would cancel the run
+        render.hub.detach()
         await engine.start()
         if engine.service == nil {
             // Without an engine every open editor shows "motore non disponibile".
@@ -150,6 +208,8 @@ final class AppModel {
     }
 
     func setEnginePath(_ url: URL?) async {
+        guard !render.hasActiveRun else { return }
+        render.hub.detach()
         do {
             try await engine.setEnginePath(url)
         } catch {
@@ -157,9 +217,30 @@ final class AppModel {
         }
     }
 
+    /// Stores the Blender path (nil = automatic) and restarts the engine so it gets `IAS_BLENDER`.
+    func setBlenderPath(_ url: URL?) async {
+        guard !render.hasActiveRun else { return }
+        render.hub.detach()
+        do {
+            try await engine.setBlenderPath(url.map(BlenderLocator.executable(forChoice:)))
+        } catch {
+            alert = .message(title: L("alert.settingsFailed.title"), detail: String(describing: error))
+        }
+    }
+
+    /// App quit: cancels the active run, then stops the engine.
+    func shutdown() async {
+        await render.cancelActiveRun()
+        render.hub.detach()
+        await engine.shutdown()
+    }
+
     private func engineBecameReady(_ service: any EngineService) {
         for editor in editors.values { editor.validator.revalidate() }
         validateUnknownProjects()
+        if let runs = service as? any RenderService {
+            render.engineReady(runs)
+        }
     }
 
     private func validateUnknownProjects() {

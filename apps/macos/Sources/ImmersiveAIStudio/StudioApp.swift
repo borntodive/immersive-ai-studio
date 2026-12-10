@@ -71,6 +71,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.addButton(withTitle: L("quit.unsaved.quit"))
             if alert.runModal() != .alertSecondButtonReturn { return .terminateCancel }
         }
+        if model.hasActiveRun {
+            let alert = NSAlert()
+            alert.messageText = L("quit.running.title")
+            alert.informativeText = L("quit.running.message")
+            alert.addButton(withTitle: L("quit.running.keep"))
+            alert.addButton(withTitle: L("quit.running.quit"))
+            if alert.runModal() != .alertSecondButtonReturn { return .terminateCancel }
+        }
         terminating = true
         var replied = false
         let reply = {
@@ -79,12 +87,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         Task {
-            await model.engine.shutdown()
+            await model.shutdown()
             reply()
         }
-        // Never hang the quit on a stuck child.
+        // Never hang the quit on a stuck child (the server also cancels its runs when its stdin closes).
         Task {
-            try? await Task.sleep(for: .seconds(5))
+            try? await Task.sleep(for: .seconds(10))
             reply()
         }
         return .terminateLater

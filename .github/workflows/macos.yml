@@ -10,7 +10,7 @@ jobs:
     # GitHub-hosted, free for public repositories. macos-26 (arm64) ships Xcode 26.x as default,
     # i.e. Swift 6.2+ with Swift Testing; the package needs tools-version 6.0 and a macOS 15+ host.
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: apps/macos
@@ -24,6 +24,14 @@ jobs:
         run: |
           pip install -e .
           echo "IAS_ENGINE=$(which ias)" >> "$GITHUB_ENV"
+      # The run contract tests render a tiny free preview: the engine needs ffmpeg/ffprobe (audio mix,
+      # export) and a system TTS (macOS `say`). The macos-26 image does not list ffmpeg
+      # (actions/runner-images, macos-26-arm64 README), so it is installed here. No Blender needed.
+      - name: Tools for a preview run (ffmpeg, say)
+        run: |
+          command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null || brew install ffmpeg
+          ffmpeg -version | head -1
+          say -o "$RUNNER_TEMP/say-check.aiff" "prova" && test -s "$RUNNER_TEMP/say-check.aiff"
       - name: Toolchain
         run: |
           xcodebuild -version

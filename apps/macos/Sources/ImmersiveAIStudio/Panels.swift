@@ -31,6 +31,18 @@ enum Panels {
         model.createBrief(at: url)
     }
 
+    static func chooseBlender() -> URL? {
+        let panel = NSOpenPanel()
+        panel.title = L("panel.blender.title")
+        panel.message = L("panel.blender.message")
+        panel.prompt = L("panel.blender.prompt")
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
     static func chooseEngine() -> URL? {
         let panel = NSOpenPanel()
         panel.title = L("panel.engine.title")

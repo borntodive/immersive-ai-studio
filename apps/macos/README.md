@@ -28,6 +28,10 @@ Scelte principali di `StudioKit`:
 * L'elenco dei progetti è in `~/Library/Application Support/ImmersiveAIStudio/projects.json`, le
   impostazioni in `settings.json` nella stessa cartella; il motore lavora in `studio-data/`.
   Rimuovere un progetto dall'elenco non cancella mai il file.
+* **`IAS_SUPPORT_DIR`** sostituisce l'intera cartella di supporto (progetti, impostazioni,
+  `studio-data/`): prove e verifiche manuali non toccano mai i dati veri. La ricerca dell'ambiente
+  gestito del motore resta invariata. Esempio:
+  `open -n --env IAS_SUPPORT_DIR=/tmp/ias-prova .build/app/ImmersiveAIStudio.app`.
 * Salvataggio atomico; se il file è cambiato sul disco dopo l'apertura l'app non lo sovrascrive:
   propone "Ricarica dal disco" o "Sovrascrivi".
 
@@ -44,13 +48,42 @@ uv venv .venv && uv pip install -e ".[dev]" --python .venv/bin/python
 poi indicare `.venv/bin/ias` dal pannello "Motore non trovato" (o nelle Impostazioni), oppure
 esportare `IAS_ENGINE`.
 
+## Render e output (T5)
+
+Ogni progetto ha tre sezioni: **Brief**, **Render**, **Output**.
+
+* **Render**: qualità anteprima (ray-caster) o bozza (Blender), sempre su questo Mac e gratis.
+  Cinematografica e RunPod sono visibili ma disattivati fino a T6: il tipo delle opzioni non può
+  esprimere né `gpu: runpod` né `approval`, e se una stima risultasse a pagamento l'avvio è rifiutato.
+  Formati: `flat_2d` di predefinito, gli altri formati del brief selezionabili. Velocità "Rapida"
+  (anteprima: risoluzione 50 %, 12 fps, senza anti-aliasing; Saturno in circa un minuto),
+  "Completa" (risoluzione piena, fps del brief) o personalizzata. Prima di partire: motore attivo,
+  brief salvato e valido, ffmpeg/ffprobe presenti, Blender per la bozza; poi stima (gratis, spesa del
+  mese e tetto). Un run alla volta per tutta l'app (una sola cartella di lavoro). Durante il run il Mac
+  resta sveglio; uscire chiede conferma e annulla il run.
+* Progresso dagli eventi del ponte: un solo lettore (`RunEventHub`) distribuisce gli eventi per
+  `run_id` e conserva quelli arrivati prima della risposta di `run.start`.
+* **Output**: player del video 2D, altri formati con "Mostra nel Finder", report QA, crediti,
+  manifest, versioni archiviate.
+* Funzioni del ponte 1.2.0, usate solo se `hello` annuncia la capacità: `runs.list` (colonne ultimo
+  render e spesa nei Progetti, output dell'ultimo run anche dopo un riavvio, versioni), `run.archive`
+  (`archive: true` su `run.start`, percorso dell'archivio), `run.stage.started`, `run.log` (coda del
+  log), `run.job.latest_frame` (miniatura). Con un motore 1.1.0 queste parti semplicemente mancano:
+  il log mostra "non disponibile" e l'output è visibile solo per i run della sessione.
+
+**Strumenti esterni.** Lanciata dal Finder l'app non ha il `PATH` della shell: al motore passa il
+`PATH` con `/opt/homebrew/bin` e `/usr/local/bin` aggiunti e `IAS_BLENDER` (Blender scelto nelle
+Impostazioni, altrimenti `/Applications/Blender.app` o `~/Applications/Blender.app`). Le Impostazioni
+mostrano Blender e ffmpeg rilevati.
+
 ## Compilare, provare, avviare
 
 Da `apps/macos`:
 
 ```sh
 swift build
-IAS_ENGINE="$PWD/../../.venv/bin/ias" swift test   # i test di contratto richiedono il motore reale
+IAS_ENGINE="$PWD/../../.venv/bin/ias" swift test   # i test di contratto richiedono il motore reale,
+                                                    # ffmpeg e una voce di sistema (`say`)
 swift run ImmersiveAIStudio                         # apre la finestra con barra dei menu
 ```
 

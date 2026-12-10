@@ -1,5 +1,6 @@
 import Foundation
 import IASBridge
+import Observation
 import Testing
 @testable import StudioKit
 
@@ -46,5 +47,67 @@ import Testing
 
         await session.shutdown()
         #expect(session.state == .idle)
+    }
+
+    /// The whole render path of the app (live launcher, child environment, event hub, render session,
+    /// outputs) on a tiny free preview of a copy of the enchanted forest brief.
+    @Test(.timeLimit(.minutes(5))) func renderSessionRunsAPreviewToPassed() async throws {
+        try #require(ProcessInfo.processInfo.environment["IAS_ENGINE"] != nil,
+                     "Set IAS_ENGINE to the engine's `ias` executable to run this test")
+        let support = try temporaryDirectory()
+        let engine = EngineSession(supportDirectory: support, launcher: .live)
+        #expect(engine.childEnvironment["RUNPOD_API_KEY"] == nil)
+        #expect(engine.childEnvironment["PATH"]?.contains("/opt/homebrew/bin") == true)
+        try #require(engine.tools.hasFFmpeg, "ffmpeg and ffprobe are needed for a run")
+        let awake = AwakeRecorder()
+        let center = RenderCenter(access: .session(engine), keepAwake: awake.keepAwake)
+        engine.onReady = { service in
+            if let runs = service as? any RenderService { center.engineReady(runs) }
+        }
+        await engine.start()
+        guard case .ready = engine.state else {
+            Issue.record("engine not ready: \(engine.state)")
+            return
+        }
+        let brief = support.appendingPathComponent("forest copy.yaml")
+        try Data(try production("enchanted_forest.yaml").utf8).write(to: brief)
+
+        let session = center.session(for: UUID())
+        session.settings.scale = 0.1
+        session.settings.fps = 2
+        session.settings.preset = .custom
+        let readiness = BriefReadiness(url: brief, productionID: "enchanted-forest")
+        #expect(session.preflight(readiness).isEmpty)
+        await session.refreshEstimate(readiness)?.value
+        #expect(session.estimate?.spendsMoney == false)
+
+        await session.start(readiness)
+        #expect(session.phase == .running)
+        #expect(awake.isAwake)
+        // Events arrive on the main actor; wait for the outcome (and the outputs) without sleeping.
+        await waitUntil {
+            if case .finished(let state) = session.phase { return state != .passed || session.output.summary != nil }
+            if case .failed = session.phase { return true }
+            return false
+        }
+        #expect(session.phase == .finished(.passed), "\(session.finishedMessage ?? "") \(session.issues)")
+        #expect(!awake.isAwake)
+        #expect(center.activeRun == nil)
+        #expect(!session.stages.isEmpty)
+        #expect(session.framesTotal > 0 && session.framesDone == session.framesTotal)
+        let video = try #require(session.output.summary?.flatVideo)
+        #expect(FileManager.default.fileExists(atPath: video.path))
+        #expect(!session.logAvailable || engine.capabilities.contains("run.log"))
+        await engine.shutdown()
+    }
+}
+
+/// Waits until `condition` holds, re-checking on every change of the observed state (no sleeping).
+@MainActor
+func waitUntil(_ condition: @escaping @MainActor () -> Bool) async {
+    while !condition() {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            withObservationTracking { _ = condition() } onChange: { continuation.resume() }
+        }
     }
 }

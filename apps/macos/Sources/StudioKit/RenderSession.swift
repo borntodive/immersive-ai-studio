@@ -210,6 +210,7 @@ public final class RenderSession {
     @ObservationIgnored private var endActivity: (@MainActor @Sendable () -> Void)?
     @ObservationIgnored private var logTask: Task<Void, Never>?
     @ObservationIgnored private var estimateTask: Task<Void, Never>?
+    @ObservationIgnored private var estimateGeneration = 0
     @ObservationIgnored private var rateStart: (time: Date, frames: Int)?
 
     init(projectID: UUID, center: RenderCenter) {
@@ -265,18 +266,24 @@ public final class RenderSession {
     public func refreshEstimate(_ brief: BriefReadiness) -> Task<Void, Never>? {
         guard !phase.isActive, center.activeRun == nil, let service = center.access.service(),
               !brief.hasUnsavedChanges else { return nil }
-        estimateTask?.cancel()
+        // The previous request is not cancelled: the engine would keep computing it anyway, and two
+        // estimates at once can make its store busy. Requests are chained; only the newest is shown.
+        let previous = estimateTask
+        estimateGeneration += 1
+        let generation = estimateGeneration
         let options = settings.options(brief: brief.url, archive: false)
         isEstimating = true
         estimateError = nil
         let task = Task { [weak self] in
+            await previous?.value
+            guard let current = self?.estimateGeneration, current == generation else { return }
             let result: Result<RunEstimate, any Error>
             do {
                 result = .success(try await service.estimate(options))
             } catch {
                 result = .failure(error)
             }
-            guard let self, !Task.isCancelled else { return }
+            guard let self, generation == self.estimateGeneration else { return }
             self.isEstimating = false
             switch result {
             case .success(let e):
@@ -296,9 +303,8 @@ public final class RenderSession {
     /// progress then comes from events).
     public func start(_ brief: BriefReadiness) async {
         guard canStart(brief), let service = center.access.service() else { return }
-        estimateTask?.cancel()
+        // `canStart` is false while an estimate is in flight, so the engine is idle here.
         estimateTask = nil
-        isEstimating = false
         resetRun()
         // Claim the single run slot before the first await.
         center.claim(projectID)
