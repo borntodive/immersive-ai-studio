@@ -56,7 +56,7 @@ Ogni progetto ha tre sezioni: **Brief**, **Render**, **Output**.
   Cinematografica e RunPod sono visibili ma disattivati fino a T6: il tipo delle opzioni non può
   esprimere né `gpu: runpod` né `approval`, e se una stima risultasse a pagamento l'avvio è rifiutato.
   Formati: `flat_2d` di predefinito, gli altri formati del brief selezionabili. Velocità "Rapida"
-  (anteprima: risoluzione 50 %, 12 fps, senza anti-aliasing; Saturno in circa un minuto),
+  (anteprima: risoluzione 50 %, 12 fps, senza anti-aliasing: un run di Saturno con cartella di lavoro vuota ha richiesto 45 s, stima esclusa),
   "Completa" (risoluzione piena, fps del brief) o personalizzata. Prima di partire: motore attivo,
   brief salvato e valido, ffmpeg/ffprobe presenti, Blender per la bozza; poi stima (gratis, spesa del
   mese e tetto). Un run alla volta per tutta l'app (una sola cartella di lavoro). Durante il run il Mac
