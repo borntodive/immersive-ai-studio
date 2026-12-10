@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+@testable import IASBridge
 
 // The stub engine (Tests/Support/stub_engine.py) must say exactly what the real 1.3.0 server says:
 // every reply and event it writes, in every scenario, is validated against the engine's own schema
@@ -55,6 +56,41 @@ private struct ValidationReport: Decodable {
     var errors: [String]
     var events: [String]
     var failures: [String]
+}
+
+/// The app decodes what the schema allows but the stub never sends: nulls in nullable fields.
+@Suite struct SchemaNullableDecodingTests {
+    @Test func runFinishedWithNullRemoteIDsAndNullableFields() throws {
+        let line = #"""
+        {"run_id":"r1","outcome":"cancelled","result":null,"message":null,"issues":[],"exit_code":null,
+         "remote":{"cancelled":[{"kind":"render","remote_id":null}],
+                   "not_cancelled":[{"kind":"tts","remote_id":null,"status":"COMPLETED","billed_ms":5,"cost_eur":0.1,
+                                     "error":"COMPLETED before the cancel"}],
+                   "settled_eur":0.0}}
+        """#
+        let data = try JSONDecoder().decode(JSONValue.self, from: Data(line.utf8))
+        guard case .finished(let e)? = RunEvent(BridgeEvent(name: "run.finished", data: data)) else {
+            Issue.record("run.finished with null remote ids does not decode")
+            return
+        }
+        #expect(e.outcome == .cancelled)
+        #expect(e.remote?.cancelled.count == 1 && e.remote?.notCancelled.count == 1)
+        #expect(e.remote?.settledEUR == 0)
+    }
+
+    @Test func runpodStatusWithNullCounts() throws {
+        let line = #"""
+        {"key":true,"render":{"configured":true,"endpoint":"ep","health":{"status":"ok",
+           "workers":{"idle":null,"running":null,"throttled":null},"jobs":{"in_queue":null,"in_progress":null},
+           "error":null},"image":null,"fresh":null,"fresh_detail":null},
+         "audio":{"configured":false,"endpoint":null,"health":{"status":"not_configured","workers":null,"jobs":null,
+           "error":"missing IAS_RUNPOD_AUDIO_ENDPOINT"},"image":null,"fresh":null,
+           "fresh_detail":"not configured: freshness not computed"}}
+        """#
+        let status = try JSONDecoder().decode(RunPodStatus.self, from: Data(line.utf8))
+        #expect(status.render?.health?.status == "ok" && status.render?.health?.workers != nil)
+        #expect(status.audio?.health?.error == "missing IAS_RUNPOD_AUDIO_ENDPOINT")
+    }
 }
 
 @Suite struct StubSchemaTests {

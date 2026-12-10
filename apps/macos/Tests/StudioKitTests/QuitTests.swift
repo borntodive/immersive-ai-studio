@@ -103,6 +103,41 @@ private func cancelArrived(_ engine: FakeRenderEngine) async {
         #expect(session.phase == .cancelling)  // its outcome is not awaited
     }
 
+    /// The log polling of a live run ticks with a delay that returns (every other fake uses an hour):
+    /// guards the path where Swift 6.3.3 aborted in `swift_task_dealloc` inside `RenderSession.pause`.
+    @Test func logPollingTicksAndStopsWithTheRun() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ias-log-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let logFile = folder.appendingPathComponent("run.log")
+        try Data("first line\n".utf8).write(to: logFile)
+
+        let engine = FakeRenderEngine()
+        await engine.set(start: .success(RunStartResult(runID: "saturn-log", log: logFile.path)))
+        let center = RenderCenter(
+            access: EngineAccess(service: { engine }, capabilities: { [BridgeCapability.runLog] },
+                                 tools: { ToolReport(ffmpeg: URL(fileURLWithPath: "/bin/ffmpeg"),
+                                                     ffprobe: URL(fileURLWithPath: "/bin/ffprobe"), blender: nil) }),
+            keepAwake: AwakeRecorder().keepAwake)  // the app's own delay: one tick a second
+        center.hub.attach(engine.events)
+        let session = center.session(for: UUID())
+        await session.start(BriefReadiness(url: URL(fileURLWithPath: "/briefs/saturn.yaml"), productionID: "saturn-lotr"))
+        try #require(session.phase == .running && session.logAvailable)
+
+        for line in 2...4 {
+            let handle = try FileHandle(forWritingTo: logFile)
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data("line \(line)\n".utf8))
+            try handle.close()
+            try await Task.sleep(for: .milliseconds(700))
+        }
+        await waitUntil { session.logText?.contains("line 4") == true }
+        engine.emit("run.finished", Wire.finished("saturn-log", "failed"))
+        await waitUntil { !session.phase.isActive }
+        try await Task.sleep(for: .milliseconds(100))  // the cancelled polling task ends cleanly
+        #expect(session.phase == .finished(.failed))
+    }
+
     @Test func quitWithoutARunDoesNothing() async {
         let h = PaidHarness()
         let center = await h.makeCenter()

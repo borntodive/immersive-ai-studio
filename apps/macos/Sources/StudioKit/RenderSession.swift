@@ -849,24 +849,28 @@ public final class RenderSession {
         guard logURL != nil else { return }
         readLog()
         let delay = center.delay
-        logTask = Task { [weak self] in
-            while await Self.pause(delay) {
-                guard let self else { return }
+        // The loop runs in a nonisolated function; only the tick hops to the main actor.
+        logTask = Task {
+            await Self.poll(every: delay) { [weak self] in
+                guard let self else { return false }
                 self.readLog()
+                return true
             }
         }
     }
 
-    /// Waits one polling interval; false once the task is cancelled.
-    private nonisolated static func pause(_ delay: @escaping @Sendable (Duration) async throws -> Void) async -> Bool {
-        // A plain do/catch: `(try? await delay(...)) != nil` on the non-escaping closure aborted in
-        // swift_task_dealloc ("freed pointer was not the last allocation") with Swift 6.2.
-        do {
-            try await delay(.seconds(1))
-        } catch {
-            return false
+    /// Calls `tick` after each polling interval until it returns false or the task is cancelled.
+    private nonisolated static func poll(every delay: @escaping @Sendable (Duration) async throws -> Void,
+                                         tick: @escaping @MainActor @Sendable () -> Bool) async {
+        while true {
+            do {
+                try await delay(.seconds(1))
+            } catch {
+                return
+            }
+            if Task.isCancelled { return }
+            guard await tick() else { return }
         }
-        return !Task.isCancelled
     }
 
     private func readLog() {
@@ -950,11 +954,15 @@ public final class RenderCenter {
     @ObservationIgnored public var briefDigest: @MainActor (URL) -> String? = { BriefFacts.digest(of: $0) }
 
     public init(access: EngineAccess, keepAwake: KeepAwake = .live, now: @escaping @MainActor () -> Date = { Date() },
-                delay: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
+                delay: (@Sendable (Duration) async throws -> Void)? = nil) {
         self.access = access
         self.keepAwake = keepAwake
         self.now = now
-        self.delay = delay
+        // Not a default-argument closure: with Swift 6.3.3 the closure default of this main-actor
+        // initializer corrupted the task allocator of the log polling ("freed pointer was not the
+        // last allocation", or SIGBUS), depending on unrelated code in this file. Guarded by
+        // QuitTests.logPollingTicksAndStopsWithTheRun, which uses this real one-second delay.
+        self.delay = delay ?? { duration in try await Task.sleep(for: duration) }
     }
 
     public var hasActiveRun: Bool { activeRun != nil }
