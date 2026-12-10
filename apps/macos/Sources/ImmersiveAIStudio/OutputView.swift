@@ -50,7 +50,7 @@ private struct OutputContent: View {
         HSplitView {
             VStack(spacing: 0) {
                 if let video = summary.flatVideo {
-                    VideoPlayer(player: player)
+                    PlayerView(player: player)
                         .task(id: video) { player = AVPlayer(url: video) }
                         .onDisappear { player?.pause() }
                 } else {
@@ -142,5 +142,23 @@ private struct TextBlock: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxHeight: 200)
+    }
+}
+
+
+/// AppKit player. SwiftUI's `VideoPlayer` aborts at runtime in a SwiftPM-built app
+/// ("failed to demangle superclass of VideoPlayerView"), so `AVPlayerView` is wrapped directly.
+private struct PlayerView: NSViewRepresentable {
+    let player: AVPlayer?
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.controlsStyle = .inline
+        view.player = player
+        return view
+    }
+
+    func updateNSView(_ view: AVPlayerView, context: Context) {
+        if view.player !== player { view.player = player }
     }
 }
