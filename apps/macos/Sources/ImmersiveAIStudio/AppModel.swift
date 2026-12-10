@@ -117,10 +117,9 @@ final class AppModel {
 
     // MARK: - Saving
 
-    var canSave: Bool { selectedEditor?.isDirty ?? false }
 
     func saveSelected(overwrite: Bool = false) {
-        guard let editor = selectedEditor, let id = selection else { return }
+        guard let editor = selectedEditor, let id = selection, editor.isDirty || overwrite else { return }
         do {
             try editor.save(overwrite: overwrite)
             library.refresh(id)

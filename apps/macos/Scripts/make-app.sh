@@ -60,7 +60,10 @@ PLIST
 
 plutil -lint "$APP_DIR/Contents/Info.plist" >/dev/null
 
-# Check that the packaged binary finds the Italian strings in the copied bundle.
+# The strings must be inside the .app (Bundle.module would otherwise fall back to the build folder).
+test -f "$APP_DIR/$RESOURCE_BUNDLE/it.lproj/Localizable.strings"
+test -f "$APP_DIR/$RESOURCE_BUNDLE/it.lproj/Localizable.stringsdict"
+# Check that the packaged binary finds the Italian strings.
 "$APP_DIR/Contents/MacOS/$PRODUCT" --self-check-localization >/dev/null
 
 echo "Built: $APP_DIR (unsigned)"

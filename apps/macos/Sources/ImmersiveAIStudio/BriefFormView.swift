@@ -68,7 +68,7 @@ struct BriefFormView: View {
                 TextField(L("form.budget"), value: Binding(
                     get: { fields.budgetEUR.value },
                     set: { v in if let v { editor.edit { try $0.setBudgetEUR(v) } } }),
-                          format: .number.precision(.fractionLength(0...2)), prompt: Text(L("form.notSet")))
+                          format: .number.precision(.fractionLength(0...6)), prompt: Text(L("form.notSet")))
             }
             switch fields.fps {
             case .unavailable:
@@ -195,7 +195,7 @@ struct BriefFormView: View {
                 TextField(L("form.music.gain"), value: Binding(
                     get: { fields.musicGain.value },
                     set: { v in if let v { editor.edit { try $0.setMusicGain(v) } } }),
-                          format: .number.precision(.fractionLength(0...3)), prompt: Text(L("form.notSet")))
+                          format: .number.precision(.fractionLength(0...6)), prompt: Text(L("form.notSet")))
             }
         }
     }

@@ -29,7 +29,6 @@ struct StudioApp: App {
             CommandGroup(replacing: .saveItem) {
                 Button(L("menu.save")) { delegate.model.saveSelected() }
                     .keyboardShortcut("s")
-                    .disabled(!delegate.model.canSave)
             }
         }
 

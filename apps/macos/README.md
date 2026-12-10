@@ -60,6 +60,10 @@ Verifica rapida della localizzazione (stampa testi italiani ed esce):
 .build/debug/ImmersiveAIStudio --self-check-localization
 ```
 
+Se l'interfaccia mostra chiavi come `engine.notFound.title` invece dei testi, il bundle delle risorse
+in `.build` è vecchio (per esempio contiene ancora una cartella `Resources/` dello scheletro):
+cancellare `.build/*/debug/ImmersiveAIStudio_ImmersiveAIStudio.bundle` e ricompilare.
+
 ## Pacchetto .app (non firmato)
 
 ```sh

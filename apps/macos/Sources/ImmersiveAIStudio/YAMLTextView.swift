@@ -8,7 +8,8 @@ struct CaretRequest: Equatable {
 }
 
 /// Plain-text YAML editor on `NSTextView`. Smart quotes, dashes and text replacement are turned off:
-/// they would silently change the YAML (SwiftUI's `TextEditor` does not let us disable them on macOS).
+/// they would silently change the YAML. `NSTextView` gives direct control over them, over undo and over
+/// the caret (UTF-16 `NSRange`), so it is used instead of SwiftUI's `TextEditor`.
 struct YAMLTextView: NSViewRepresentable {
     @Binding var text: String
     var caret: CaretRequest?
