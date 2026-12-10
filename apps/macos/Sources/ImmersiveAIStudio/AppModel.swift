@@ -270,9 +270,19 @@ final class AppModel {
         }
     }
 
-    /// App quit: cancels the active run, then stops the engine.
-    func shutdown() async {
-        await render.cancelActiveRun()
+    /// True while a quit waits for the remote cancel of a paid run (non-dismissable closing state).
+    private(set) var isClosingPaidRun = false
+
+    /// App quit, first step: cancels the active run. A paid run's `run.finished` is awaited (up to
+    /// `RenderCenter.paidQuitTimeout`) while the closing state is shown; the hub stays attached so
+    /// the event reaches the session.
+    func stopRunForQuit() async -> RenderCenter.QuitStop {
+        if render.hasActivePaidRun { isClosingPaidRun = true }
+        return await render.stopActiveRunForQuit()
+    }
+
+    /// App quit, second step: stops the engine.
+    func shutdownEngine() async {
         render.hub.detach()
         await engine.shutdown()
     }

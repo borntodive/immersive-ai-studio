@@ -21,6 +21,30 @@ struct ContentView: View {
                              secondaryButton: .cancel(Text(L("common.cancel"))))
             }
         }
+        .overlay {
+            if model.isClosingPaidRun { ClosingPaidRunView() }
+        }
+    }
+}
+
+/// Quit with a paid run: covers the window (no control can be reached, nothing to dismiss) while
+/// the engine cancels the remote job and settles its cost.
+private struct ClosingPaidRunView: View {
+    var body: some View {
+        ZStack {
+            Rectangle().fill(.regularMaterial)
+            VStack(spacing: 12) {
+                ProgressView()
+                Text(L("quit.closing.title")).font(.headline)
+                Text(L("quit.closing.detail")).font(.callout).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center).frame(maxWidth: 420)
+            }
+            .padding(24)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {}  // swallow clicks
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isModal)
     }
 }
 

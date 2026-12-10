@@ -412,9 +412,44 @@ struct PaidHarness {
         .server(code: code, message: "\(code) message", data: data)
     }
 
+    @Test func notConfiguredNamesTheMissingSettings() {
+        // The real engine's data (serve/server.py): variables per component, names only.
+        let data: JSONValue = .object([
+            "components": .array([.string("music"), .string("render"), .string("voice")]),
+            "missing": .object([
+                "render": .array([.string("RUNPOD_API_KEY"), .string("IAS_RUNPOD_ENDPOINT")]),
+                "voice": .array([.string("RUNPOD_API_KEY"), .string("IAS_RUNPOD_AUDIO_ENDPOINT")]),
+                "music": .array([.string("RUNPOD_API_KEY"), .string("IAS_RUNPOD_AUDIO_ENDPOINT")]),
+            ]),
+        ])
+        let failure = RenderFailure.from(error("not_configured", data: data), paid: true)
+        guard case .notConfigured(let missing, _) = failure else {
+            Issue.record("not mapped to notConfigured: \(failure)")
+            return
+        }
+        #expect(missing == ["RUNPOD_API_KEY", "IAS_RUNPOD_ENDPOINT", "IAS_RUNPOD_AUDIO_ENDPOINT"])
+        #expect(missing.compactMap(RunPodVariables.settingKey).compactMap { Self.strings[$0] }
+                == ["Chiave API", "Endpoint render", "Endpoint audio"])
+        #expect(Self.strings["render.failure.notConfigured.missing %@"]?.contains("%@") == true)
+
+        // A variable the app does not know is kept (shown as is), after the known ones.
+        let future: JSONValue = .object(["missing": .object(["render": .array([.string("IAS_RUNPOD_REGION"),
+                                                                                .string("RUNPOD_API_KEY")])])])
+        #expect(RunPodVariables.missing(in: future) == ["RUNPOD_API_KEY", "IAS_RUNPOD_REGION"])
+        #expect(RunPodVariables.settingKey("IAS_RUNPOD_REGION") == nil)
+        // Without data (an older engine): the generic message.
+        #expect(RunPodVariables.missing(in: nil).isEmpty)
+
+        // runpod.status health.error of an endpoint that is not configured.
+        #expect(RunPodVariables.missing(inHealthError: "missing RUNPOD_API_KEY, IAS_RUNPOD_AUDIO_ENDPOINT")
+                == ["RUNPOD_API_KEY", "IAS_RUNPOD_AUDIO_ENDPOINT"])
+        #expect(RunPodVariables.missing(inHealthError: "HTTPError: 503").isEmpty)
+        #expect(Self.strings["settings.runpod.health.missing %@"] != nil)
+    }
+
     @Test func everyCodeHasItsOwnItalianMessage() {
         let cases: [(String, Bool, RenderFailure)] = [
-            ("not_configured", true, .notConfigured("not_configured: not_configured message")),
+            ("not_configured", true, .notConfigured(missing: [], detail: "not_configured: not_configured message")),
             ("brief_not_approved", true, .briefNotApproved),
             ("approval_required", true, .approvalRequired),
             ("approval_exceeded", true, .approvalExceeded(newTotalEUR: nil)),

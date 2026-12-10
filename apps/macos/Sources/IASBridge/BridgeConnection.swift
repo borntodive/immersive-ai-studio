@@ -82,6 +82,10 @@ actor BridgeConnection {
     private var endOfChannel = false
     /// Set once the connection is over; every later request fails with it.
     private(set) var terminalError: BridgeError?
+    /// Paid runs started on this connection whose `run.finished` has not arrived yet.
+    private var paidRunsInFlight: Set<String> = []
+    /// Runs whose `run.finished` arrived (a fast run can finish before its start is noted).
+    private var finishedRuns: Set<String> = []
 
     init(transport: any BridgeTransport, events: AsyncStream<BridgeEvent>.Continuation,
          exitGrace: Duration = .seconds(2)) {
@@ -104,6 +108,16 @@ actor BridgeConnection {
     }
 
     var pendingCount: Int { pending.count }
+
+    /// Notes a paid run started on this connection, until its `run.finished`.
+    func notePaidRun(_ runID: String) {
+        guard !finishedRuns.contains(runID) else { return }
+        paidRunsInFlight.insert(runID)
+    }
+
+    /// True while a paid run started here has not sent `run.finished` (the server may still be
+    /// cancelling and settling its remote jobs).
+    var hasPaidRunInFlight: Bool { !paidRunsInFlight.isEmpty }
 
     /// Sends `method` and waits for its response line (the whole line, for the caller to decode).
     func request(method: String, params: JSONValue?, timeout: Duration) async throws -> Data {
@@ -176,6 +190,10 @@ actor BridgeConnection {
         }
         switch message {
         case .event(let name, let data):
+            if name == "run.finished", case .string(let runID)? = data["run_id"] {
+                finishedRuns.insert(runID)
+                paidRunsInFlight.remove(runID)
+            }
             if terminalError == nil {
                 events.yield(BridgeEvent(name: name, data: data))
             }

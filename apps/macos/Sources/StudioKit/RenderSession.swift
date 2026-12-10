@@ -240,8 +240,9 @@ public enum RenderFailure: Sendable, Equatable {
     case engineEnded
     /// Any other bridge error (technical, non-localized text).
     case bridge(String)
-    /// `not_configured`: key or endpoint missing for a paid component.
-    case notConfigured(String)
+    /// `not_configured`: key or endpoint missing for a paid component. `missing` = the engine
+    /// variables named in `data.missing` (key first, then render and audio endpoint).
+    case notConfigured(missing: [String], detail: String)
     /// `brief_not_approved`: cinematic without `approval: approved` in the brief.
     case briefNotApproved
     /// `approval_required`: the engine asked for an approval the app did not send.
@@ -262,7 +263,7 @@ public enum RenderFailure: Sendable, Equatable {
         switch bridge.serverCode {
         case .runActive?: return .runActive(runID: bridge.serverData?["run_id"]?.stringValue)
         case .briefInvalid?: return .briefInvalid(detail)
-        case .notConfigured?: return .notConfigured(detail)
+        case .notConfigured?: return .notConfigured(missing: RunPodVariables.missing(in: bridge.serverData), detail: detail)
         case .briefNotApproved?: return .briefNotApproved
         case .approvalRequired?: return paid ? .approvalRequired : .paidRefused
         case .approvalExceeded?:
@@ -303,7 +304,7 @@ public enum RenderFailure: Sendable, Equatable {
     /// Technical detail shown under the message, if any (already redacted).
     public var detail: String? {
         switch self {
-        case .briefInvalid(let d), .bridge(let d), .notConfigured(let d), .billingUnavailable(let d): return d
+        case .briefInvalid(let d), .bridge(let d), .notConfigured(_, let d), .billingUnavailable(let d): return d
         default: return nil
         }
     }
@@ -706,18 +707,20 @@ public final class RenderSession {
     // MARK: Cancel
 
     /// Cancels the active run (the view confirms first). The outcome arrives with `run.finished`.
-    public func cancel() async {
-        guard let runID, phase == .running || phase == .starting, let service = center.access.service() else { return }
+    /// True when the engine took the cancel (or one was already asked for): a `run.finished` follows.
+    @discardableResult
+    public func cancel() async -> Bool {
+        if phase == .cancelling { return true }
+        guard let runID, phase == .running || phase == .starting, let service = center.access.service() else { return false }
         phase = .cancelling
         do {
-            let result = try await service.cancelRun(runID)
-            if !result.cancelled, result.state.isTerminal, phase == .cancelling {
-                // Already over: the finished event carries the real outcome.
-                return
-            }
+            _ = try await service.cancelRun(runID)
+            // Not cancelled because already over: the finished event carries the real outcome.
+            return true
         } catch {
             if phase == .cancelling { phase = .running }
             finishedMessage = EngineSession.describe(error)
+            return false
         }
     }
 
@@ -855,8 +858,14 @@ public final class RenderSession {
     }
 
     /// Waits one polling interval; false once the task is cancelled.
-    private nonisolated static func pause(_ delay: @Sendable (Duration) async throws -> Void) async -> Bool {
-        guard (try? await delay(.seconds(1))) != nil else { return false }
+    private nonisolated static func pause(_ delay: @escaping @Sendable (Duration) async throws -> Void) async -> Bool {
+        // A plain do/catch: `(try? await delay(...)) != nil` on the non-escaping closure aborted in
+        // swift_task_dealloc ("freed pointer was not the last allocation") with Swift 6.2.
+        do {
+            try await delay(.seconds(1))
+        } catch {
+            return false
+        }
         return !Task.isCancelled
     }
 
@@ -976,10 +985,75 @@ public final class RenderCenter {
         Task { await refreshHistory() }
     }
 
-    /// Cancels the active run, if any (app quit). Returns once the cancel request is answered.
+    /// Cancels the active run, if any. Returns once the cancel request is answered.
     public func cancelActiveRun() async {
         guard let active = activeRun, let session = sessions[active.projectID] else { return }
         await session.cancel()
+    }
+
+    // MARK: Quit
+
+    /// How long a quit waits for a cancelled paid run's `run.finished`: the 1.3.0 server cancels the
+    /// remote jobs and settles their cost in up to about 109 s (docs/SERVE.md, "Chiusura").
+    public static let paidQuitTimeout: Duration = .seconds(120)
+
+    /// What `stopActiveRunForQuit` did.
+    public enum QuitStop: Sendable, Equatable {
+        /// No run was active (or a paid start was refused while the quit waited for it).
+        case noRun
+        /// A free run: the cancel was asked for, its outcome is not awaited.
+        case cancelled
+        /// A paid run: its `run.finished` arrived (remote cancel and settle done by the engine).
+        case paidFinished
+        /// A paid run without a `run.finished` in time, a cancel the engine did not take, or an engine
+        /// that ended: the remote job may still be running; the next run re-attaches it.
+        case paidUnfinished
+    }
+
+    /// App quit, before the engine is stopped. A free run is cancelled as before (no wait). A paid
+    /// run is cancelled and its `run.finished` awaited for up to `paidTimeout`, so the engine is not
+    /// stopped while it is still cancelling and settling the remote jobs.
+    public func stopActiveRunForQuit(paidTimeout: Duration = paidQuitTimeout) async -> QuitStop {
+        guard let active = activeRun, let session = sessions[active.projectID] else { return .noRun }
+        guard session.isPaidRun else {
+            await session.cancel()
+            return .cancelled
+        }
+        let deadline = ContinuousClock.now + paidTimeout
+        let isOver: @MainActor @Sendable () -> Bool = { [weak self] in self?.activeRun?.projectID != active.projectID }
+        // A paid start still waiting for its reply has no run id yet: wait for it, then cancel it.
+        _ = await Self.wait(until: deadline) { session.phase != .starting || isOver() }
+        if isOver() { return Self.quitStop(after: session.phase) }
+        guard await session.cancel() else { return .paidUnfinished }
+        guard await Self.wait(until: deadline, isOver) else { return .paidUnfinished }
+        return Self.quitStop(after: session.phase)
+    }
+
+    private static func quitStop(after phase: RenderSession.Phase) -> QuitStop {
+        switch phase {
+        case .finished: return .paidFinished
+        case .failed(.engineEnded): return .paidUnfinished
+        default: return .noRun  // the paid start was refused: nothing was sent to RunPod
+        }
+    }
+
+    /// Polls `done` until it holds (true) or `deadline` passes (false).
+    private static func wait(until deadline: ContinuousClock.Instant, _ done: @MainActor () -> Bool) async -> Bool {
+        while !done() {
+            if ContinuousClock.now >= deadline { return false }
+            guard await nap() else { return done() }
+        }
+        return true
+    }
+
+    /// One polling interval; false once the task is cancelled.
+    private nonisolated static func nap() async -> Bool {
+        do {
+            try await Task.sleep(for: .milliseconds(50))
+        } catch {
+            return false
+        }
+        return true
     }
 
     public func refreshHistory() async {

@@ -502,8 +502,17 @@ enum FailureText {
         case .runActive(let runID): return L("render.failure.runActive \(runID ?? "?")")
         case .approvalExceeded(let total?):
             return L("render.failure.approvalExceeded") + " " + L("render.failure.newTotal \(Format.eurPrecise(total))")
+        case .notConfigured(let missing, _) where !missing.isEmpty:
+            return L("render.failure.notConfigured.missing \(settingNames(missing))")
         default: return L(String.LocalizationValue(failure.messageKey))
         }
+    }
+
+    /// Italian names of the settings behind engine variables ("Chiave API, Endpoint render"); a
+    /// variable the app does not know is shown as is.
+    static func settingNames(_ variables: [String]) -> String {
+        variables.map { v in RunPodVariables.settingKey(v).map { L(String.LocalizationValue($0)) } ?? v }
+            .joined(separator: ", ")
     }
 }
 

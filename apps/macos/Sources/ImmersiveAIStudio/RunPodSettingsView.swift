@@ -177,14 +177,23 @@ private struct RunPodStatusSection: View {
                     Label(L("settings.runpod.health.ok \(String(w.idle)) \(String(w.running)) \(String(j.inQueue))"),
                           systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                 case "not_configured":
-                    Label(L("settings.runpod.health.notConfigured"), systemImage: "minus.circle").foregroundStyle(.secondary)
+                    notConfigured(h.error)
                 default:
                     Label(L("settings.runpod.health.error \(h.error ?? "?")"), systemImage: "xmark.octagon.fill")
                         .foregroundStyle(.red)
                 }
             } else {
-                Label(L("settings.runpod.health.notConfigured"), systemImage: "minus.circle").foregroundStyle(.secondary)
+                notConfigured(endpoint?.health?.error)
             }
+        }
+
+        /// "non configurato", with the settings still missing when the engine says which
+        /// (`health.error` = "missing RUNPOD_API_KEY, IAS_RUNPOD_ENDPOINT").
+        private func notConfigured(_ error: String?) -> some View {
+            let missing = RunPodVariables.missing(inHealthError: error)
+            let text = missing.isEmpty ? L("settings.runpod.health.notConfigured")
+                : L("settings.runpod.health.missing \(FailureText.settingNames(missing))")
+            return Label(text, systemImage: "minus.circle").foregroundStyle(.secondary)
         }
 
         @ViewBuilder private var freshness: some View {

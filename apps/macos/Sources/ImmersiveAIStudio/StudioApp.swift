@@ -80,6 +80,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if alert.runModal() != .alertSecondButtonReturn { return .terminateCancel }
         }
         terminating = true
+        if model.hasActivePaidRun {
+            // Paid run: cancel it and wait (up to 2 minutes, with the closing state on screen) for
+            // its run.finished, so the engine is not stopped while it cancels and settles the remote
+            // jobs. Then, or on timeout, the same quit as a free run.
+            Task {
+                _ = await model.stopRunForQuit()
+                quitAfterEngineShutdown(cancellingFirst: false)
+            }
+        } else {
+            quitAfterEngineShutdown(cancellingFirst: true)
+        }
+        return .terminateLater
+    }
+
+    /// (Cancels a free run, then) stops the engine and replies to the quit, after 10 s at most: never
+    /// hang the quit on a stuck child (the server also cancels its runs, remote cancel included, when
+    /// its stdin closes).
+    private func quitAfterEngineShutdown(cancellingFirst: Bool) {
         var replied = false
         let reply = {
             guard !replied else { return }
@@ -87,14 +105,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         Task {
-            await model.shutdown()
+            if cancellingFirst { _ = await model.stopRunForQuit() }
+            await model.shutdownEngine()
             reply()
         }
-        // Never hang the quit on a stuck child (the server also cancels its runs when its stdin closes).
         Task {
             try? await Task.sleep(for: .seconds(10))
             reply()
         }
-        return .terminateLater
     }
 }

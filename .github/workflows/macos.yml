@@ -16,6 +16,10 @@ jobs:
         working-directory: apps/macos
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history and branches: until the engine branch (T6a) is merged, StubSchemaTests reads
+          # schemas/serve-1.3.0.schema.json from origin/mac-app/t6a-engine. Drop this once main has it.
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

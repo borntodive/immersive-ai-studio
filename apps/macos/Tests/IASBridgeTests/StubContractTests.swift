@@ -15,7 +15,8 @@ import Testing
     }
 
     private func make(scenario: String = "paid_ok", protocolVersion: String = "1.3.0", key: Bool = true,
-                      briefText: String = "id: saturn-lotr\nname: Saturno\n") throws -> Fixture {
+                      briefText: String = "id: saturn-lotr\nname: Saturno\n", settleSeconds: Double = 0,
+                      graces: (shutdown: Duration, paid: Duration)? = nil) throws -> Fixture {
         let folder = try makeTemporaryFolder()
         let brief = folder.appendingPathComponent("saturn.yaml")
         try Data(briefText.utf8).write(to: brief)
@@ -23,13 +24,21 @@ import Testing
         env["IAS_STUB_SCENARIO"] = scenario
         env["IAS_STUB_PROTOCOL"] = protocolVersion
         env["IAS_STUB_STEP_S"] = "0.02"
+        env["IAS_STUB_SETTLE_S"] = String(settleSeconds)
         if key {
             env["RUNPOD_API_KEY"] = Self.fakeKey
             env["IAS_RUNPOD_ENDPOINT"] = "ep-render"
             env["IAS_RUNPOD_AUDIO_ENDPOINT"] = "ep-audio"
         }
         let workdir = folder.appendingPathComponent("studio data", isDirectory: true)
-        let client = BridgeClient(command: EngineCommand(executable: Self.stub), workdir: workdir, environment: env)
+        let client: BridgeClient
+        if let graces {
+            client = BridgeClient(command: EngineCommand(executable: Self.stub), workdir: workdir, environment: env,
+                                  parentEnvironment: [:], requestTimeout: .seconds(30), shutdownGrace: graces.shutdown,
+                                  paidShutdownGrace: graces.paid)
+        } else {
+            client = BridgeClient(command: EngineCommand(executable: Self.stub), workdir: workdir, environment: env)
+        }
         return Fixture(client: client, workdir: workdir, brief: brief)
     }
 
@@ -147,6 +156,46 @@ import Testing
         let start = try #require(try recorded(f.workdir, method: "run.start").first?["params"] as? [String: Any])
         #expect(start["gpu"] as? String == "local" && start["audio"] as? String == "local" && start["approval"] == nil)
         await f.client.shutdown()
+    }
+
+    /// True when the stub wrote its exit record: it ended by itself (status 0), not by SIGTERM/SIGKILL.
+    private func exitedByItself(_ workdir: URL) throws -> Bool {
+        let text = try String(contentsOf: workdir.appendingPathComponent("stub-requests.jsonl"), encoding: .utf8)
+        return text.split(separator: "\n").contains { $0.contains("\"exit\": true") }
+    }
+
+    /// Starts a long paid run, collects its run.finished, shuts the client down and says whether the
+    /// stub settled and exited by itself.
+    private func shutDownDuringPaidRun(paidGrace: Duration) async throws -> (exited: Bool, finished: RunFinishedEvent?) {
+        // A 1.5 s remote settle after the cancel, far longer than the 0.3 s ordinary grace.
+        let f = try make(scenario: "cancel", settleSeconds: 1.5, graces: (shutdown: .milliseconds(300), paid: paidGrace))
+        let options = RunOptions(brief: f.brief, quality: .draft, gpu: .runpod, audio: .runpod)
+        let estimate = try await f.client.estimate(options)
+        let started = try await f.client.startRun(options, approval: RunApproval(approvedTotalEUR: estimate.totalEUR))
+        let client = f.client
+        let runID = started.runID
+        let collector = Task { () -> RunFinishedEvent? in
+            for await event in client.events {
+                if case .finished(let e)? = RunEvent(event), e.runID == runID { return e }
+            }
+            return nil
+        }
+        await f.client.shutdown()
+        return (try exitedByItself(f.workdir), await collector.value)
+    }
+
+    @Test func shutdownNeverStopsAServerSettlingAPaidRun() async throws {
+        let (exited, finished) = try await shutDownDuringPaidRun(paidGrace: .seconds(20))
+        #expect(exited)  // not SIGTERMed: the server finished settling and exited with 0
+        #expect(finished?.outcome == .cancelled)
+        #expect(finished?.remote?.settledEUR == 0.006)
+    }
+
+    @Test func withoutThePaidGraceTheSameServerIsStopped() async throws {
+        // Control: proves the check above can fail (the ordinary grace stops the settling server).
+        let (exited, finished) = try await shutDownDuringPaidRun(paidGrace: .milliseconds(300))
+        #expect(!exited)
+        #expect(finished == nil)
     }
 
     @Test func engine120GetsNoAudioParameterAndHasNoStatus() async throws {

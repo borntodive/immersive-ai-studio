@@ -158,7 +158,9 @@
 "quit.unsaved.quit" = "Esci senza salvare";
 "quit.running.title" = "Un render è in corso";
 "quit.running.message" = "Uscendo, il render in corso viene annullato. Le fasi già completate restano in cache per il prossimo avvio.";
-"quit.running.paidMessage" = "Uscendo, il render a pagamento viene annullato: il job remoto su RunPod viene fermato e il tempo GPU già usato viene comunque addebitato.";
+"quit.running.paidMessage" = "Uscendo, il render a pagamento viene annullato: il motore chiede a RunPod di fermare il job remoto e ne registra il costo (il tempo GPU già usato viene addebitato). L'app aspetta fino a 2 minuti che il motore abbia finito. Se non fa in tempo, l'app si chiude comunque: il job può restare attivo su RunPod e verrà riagganciato, con il suo costo, al prossimo run.";
+"quit.closing.title" = "Chiusura in corso: sto fermando il job remoto…";
+"quit.closing.detail" = "Il motore chiede a RunPod di annullare il job e ne registra il costo. Al massimo 2 minuti, poi l'app si chiude comunque.";
 "quit.running.keep" = "Continua il render";
 "quit.running.quit" = "Annulla il render ed esci";
 "alert.removeRunning.title" = "Render in corso";
@@ -241,7 +243,7 @@
 "render.cancel" = "Annulla il render";
 "render.cancel.confirm.title" = "Annullare il render?";
 "render.cancel.confirm.message" = "Il render si ferma. Le fasi già completate restano in cache.";
-"render.cancel.confirm.paidMessage" = "Il job remoto su RunPod viene fermato e il tempo GPU già usato viene comunque addebitato. Le parti già pagate e completate restano in cache.";
+"render.cancel.confirm.paidMessage" = "Il motore chiede a RunPod di fermare il job remoto e ne registra il costo: il tempo GPU già usato viene addebitato. Un job che non si ferma (per esempio perché era già finito) resta registrato e verrà riagganciato al prossimo run. Le parti già pagate e completate restano in cache.";
 "render.cancel.confirm.action" = "Annulla il render";
 "render.cancel.confirm.keep" = "Continua";
 "render.phase.estimating" = "Stima…";
@@ -272,6 +274,7 @@
 "render.outcome.showOutput" = "Mostra l'output";
 "render.failure.paid" = "Questo render sarebbe a pagamento: un avvio gratuito non può spendere. Scegli RunPod e usa «Approva e spendi».";
 "render.failure.notConfigured" = "RunPod non è configurato per questa scelta: manca la chiave o l'endpoint (Impostazioni › RunPod). Nessuna spesa.";
+"render.failure.notConfigured.missing %@" = "RunPod non è configurato per questa scelta: manca %@ (Impostazioni › RunPod). Nessuna spesa.";
 "render.failure.briefNotApproved" = "La qualità cinematografica richiede «approval: approved» nel brief. Impostalo nell'editor, salva e rifai la stima. Nessuna spesa.";
 "render.failure.approvalRequired" = "Il motore chiede un'approvazione: rifai la stima e approva di nuovo. Nessuna spesa.";
 "render.failure.approvalExceeded" = "La stima del motore supera l'importo approvato: rifai la stima e approva il nuovo totale. Nessuna spesa.";
@@ -408,6 +411,7 @@
 "settings.runpod.status.check" = "Verifica";
 "settings.runpod.health.ok %@ %@ %@" = "attivo · worker liberi %@, in uso %@ · in coda %@";
 "settings.runpod.health.notConfigured" = "non configurato";
+"settings.runpod.health.missing %@" = "non configurato · manca %@";
 "settings.runpod.health.error %@" = "errore: %@";
 "settings.runpod.fresh.yes" = "immagine aggiornata";
 "settings.runpod.fresh.no %@" = "immagine non aggiornata %@";

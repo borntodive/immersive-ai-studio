@@ -13,6 +13,9 @@ Environment (IAS_STUB_* survives the app's stripping of RunPod variables):
                       A brief may override it with a comment line `# stub-scenario: <name>`.
   IAS_STUB_PROTOCOL   1.3.0 (default) | 1.2.0 (no run.audio, no runpod.status: `audio` refused)
   IAS_STUB_STEP_S     seconds between progress events (default 0.25)
+  IAS_STUB_SETTLE_S   seconds a cancelled paid run takes to settle its remote jobs before its
+                      run.finished (default 0): like the real 1.3.0 server, EOF or `shutdown` waits
+                      for every run.finished before exiting, so a slow settle delays the exit
 
 Like the real engine, `hello` announces `render.runpod` / `audio.runpod` only when RUNPOD_API_KEY and
 the endpoint variable are in its environment, and `spend.runpod_billing` only with the key.
@@ -30,6 +33,7 @@ import time
 
 PROTOCOL = os.environ.get("IAS_STUB_PROTOCOL", "1.3.0")
 STEP = float(os.environ.get("IAS_STUB_STEP_S", "0.25"))
+SETTLE = float(os.environ.get("IAS_STUB_SETTLE_S", "0"))
 KEY = bool(os.environ.get("RUNPOD_API_KEY"))
 RENDER_EP = os.environ.get("IAS_RUNPOD_ENDPOINT") or None
 AUDIO_EP = os.environ.get("IAS_RUNPOD_AUDIO_ENDPOINT") or None
@@ -39,7 +43,7 @@ RUN_OPTION_KEYS = {"brief", "brief_text", "workdir", "quality", "gpu", "deliveri
 
 out_lock = threading.Lock()
 state_lock = threading.Lock()
-runs = {}          # run_id -> {"cancel": Event, "paid": bool, "state": str, "production": str}
+runs = {}          # run_id -> {"cancel": Event, "paid": bool, "state": str, "production": str, "thread"}
 counter = [0]
 
 
@@ -113,8 +117,9 @@ def scenario(text: str) -> str:
     return m.group(1) if m else os.environ.get("IAS_STUB_SCENARIO", "paid_ok")
 
 
-def approved_in_brief(text: str) -> bool:
-    return re.search(r"^approval:\s*['\"]?approved['\"]?\s*$", text, re.M) is not None
+def approval_of(text: str) -> str:
+    m = re.search(r"^approval:\s*['\"]?([a-z_]+)['\"]?\s*$", text, re.M)
+    return m.group(1) if m else "draft"
 
 
 def check_options(p: dict) -> None:
@@ -153,6 +158,27 @@ def estimate_for(p: dict, scen: str) -> dict:
             "audio_uncalibrated": voice_paid, "total_eur": total, "run_spent_eur": 0.0,
             "month_spent_eur": month, "monthly_cap_eur": cap, "production_budget_eur": 50.0,
             "within_caps": within}
+
+
+NEEDS = {"render": "IAS_RUNPOD_ENDPOINT", "voice": "IAS_RUNPOD_AUDIO_ENDPOINT", "music": "IAS_RUNPOD_AUDIO_ENDPOINT"}
+
+
+def refuse_early(comps: list, scen: str, quality: str, text: str) -> None:
+    """Same order, data and message as the real server (serve/server.py `_refuse_early`)."""
+    endpoints = {"IAS_RUNPOD_ENDPOINT": RENDER_EP, "IAS_RUNPOD_AUDIO_ENDPOINT": AUDIO_EP}
+    if scen == "not_configured":  # forced: as if no endpoint were set
+        endpoints = {k: None for k in endpoints}
+    missing = {c: [v for v, ok in (("RUNPOD_API_KEY", KEY), (NEEDS[c], bool(endpoints[NEEDS[c]]))) if not ok]
+               for c in comps}
+    missing = {c: v for c, v in missing.items() if v}
+    if missing:
+        names = sorted({v for vs in missing.values() for v in vs})
+        raise Fail("not_configured", f"RunPod is not configured for {', '.join(sorted(missing))}: set {', '.join(names)}",
+                   {"components": sorted(comps), "missing": missing})
+    approval = approval_of(text)
+    if quality == "cinematic" and approval != "approved":
+        raise Fail("brief_not_approved", "cinematic renders require an approved brief: set approval: approved in the "
+                   "brief after review", {"quality": quality, "approval": approval})
 
 
 def paid_components(p: dict) -> list:
@@ -200,13 +226,7 @@ def m_start(p):
     est = None
     if paid:
         if PROTOCOL >= "1.3.0":
-            missing = [c for c in comps if (c == "render" and not (KEY and RENDER_EP))
-                       or (c in ("voice", "music") and not (KEY and AUDIO_EP))]
-            if scen == "not_configured" or missing:
-                raise Fail("not_configured", f"RunPod is not configured for: {', '.join(missing or comps)}",
-                           {"components": missing or comps})
-            if p.get("quality") == "cinematic" and not approved_in_brief(text):
-                raise Fail("brief_not_approved", "cinematic needs approval: approved in the brief")
+            refuse_early(comps, scen, p.get("quality", "preview"), text)
         approval = p.get("approval")
         if not approval:
             raise Fail("approval_required", f"this run spends money ({', '.join(comps)})",
@@ -230,11 +250,13 @@ def m_start(p):
         counter[0] += 1
         run_id = f"{prod}-stub{counter[0]}"
         runs[run_id] = {"cancel": threading.Event(), "paid": paid, "state": "running", "production": prod,
-                        "quality": p.get("quality", "preview"), "started": time.time()}
+                        "quality": p.get("quality", "preview"), "started": time.time(), "thread": None}
     log = os.path.join(WORKDIR, "serve", f"{run_id}.log")
     with open(log, "a", encoding="utf-8") as f:
         f.write(f"== stub run {run_id} (paid={paid}, scenario={scen})\n")
-    threading.Thread(target=run_body, args=(run_id, paid, scen, comps), daemon=True).start()
+    thread = threading.Thread(target=run_body, args=(run_id, paid, scen, comps), daemon=True)
+    runs[run_id]["thread"] = thread
+    thread.start()
     return {"run_id": run_id, "workdir": WORKDIR, "run_dir": os.path.join(WORKDIR, "runs", run_id),
             "state": "running", "paid": paid, "estimate": est, "pid": os.getpid(), "log": log}
 
@@ -281,6 +303,9 @@ def run_body(run_id: str, paid: bool, scen: str, comps: list) -> None:
                                          "error": "COMPLETED before the cancel: re-attached next run"}]
                       if "voice" in comps else [],
                       "settled_eur": 0.006}
+        if paid and SETTLE > 0:
+            logline(f"settling remote jobs ({SETTLE:g} s)")
+            time.sleep(SETTLE)
         r["state"] = "cancelled"
         logline("cancelled")
         event("run.finished", {"run_id": run_id, "outcome": "cancelled", "result": None,
@@ -290,7 +315,8 @@ def run_body(run_id: str, paid: bool, scen: str, comps: list) -> None:
     logline("passed")
     event("run.finished", {"run_id": run_id, "outcome": "passed",
                            "result": {"run_id": run_id, "passed": True, "exports": {}, "costs": {},
-                                      "report": None, "archive": None, "archive_error": None},
+                                      "report": os.path.join(WORKDIR, "runs", run_id, "quality_report.md"),
+                                      "archive": None, "archive_error": None},
                            "message": None, "issues": [], "exit_code": 0, "remote": None})
 
 
@@ -299,7 +325,7 @@ def m_status(p):
     if r is None:
         raise Fail("run_not_found", f"unknown run {p.get('run_id')!r}")
     return {"run_id": p["run_id"], "state": r["state"], "active": r["state"] in ("running", "cancelling"),
-            "stages": [], "jobs": [], "result": None,
+            "store_status": None, "stages": [], "jobs": [], "result": None,
             "log": os.path.join(WORKDIR, "serve", f"{p['run_id']}.log")}
 
 
@@ -356,23 +382,21 @@ def m_runpod_status(p):
     if PROTOCOL < "1.3.0":
         raise Fail("method_not_found", "runpod.status")
 
-    def endpoint(ep, fresh, detail):
-        if not ep:
-            return {"configured": False, "endpoint": None,
-                    "health": {"status": "not_configured", "workers": None, "jobs": None, "error": None},
-                    "image": None, "fresh": None, "fresh_detail": None}
-        if not KEY:
+    def endpoint(var, ep, fresh, detail):
+        if not (KEY and ep):
+            missing = [v for v, ok in (("RUNPOD_API_KEY", KEY), (var, ep)) if not ok]
             return {"configured": False, "endpoint": ep,
-                    "health": {"status": "not_configured", "workers": None, "jobs": None, "error": "no key"},
-                    "image": None, "fresh": None, "fresh_detail": None}
+                    "health": {"status": "not_configured", "workers": None, "jobs": None,
+                               "error": f"missing {', '.join(missing)}"},
+                    "image": None, "fresh": None, "fresh_detail": "not configured: freshness not computed"}
         return {"configured": True, "endpoint": ep,
                 "health": {"status": "ok", "workers": {"idle": 1, "running": 0, "throttled": 0},
                            "jobs": {"in_queue": 0, "in_progress": 0}, "error": None},
                 "image": f"ghcr.io/example/stub-worker:{'abc1234' if fresh else 'latest'}",
                 "fresh": fresh, "fresh_detail": detail}
 
-    return {"key": KEY, "render": endpoint(RENDER_EP, None, "image without a commit tag"),
-            "audio": endpoint(AUDIO_EP, True, "abc1234 = engine HEAD")}
+    return {"key": KEY, "render": endpoint("IAS_RUNPOD_ENDPOINT", RENDER_EP, None, "image without a commit tag"),
+            "audio": endpoint("IAS_RUNPOD_AUDIO_ENDPOINT", AUDIO_EP, True, "abc1234 = engine HEAD")}
 
 
 METHODS = {"hello": m_hello, "plugins.list": m_plugins, "brief.validate": m_validate, "estimate": m_estimate,
@@ -391,8 +415,6 @@ def handle(line: str) -> bool:
     rid, method, params = req.get("id"), req.get("method"), req.get("params") or {}
     record({"method": method, "params": params, "key_present": KEY})
     if method == "shutdown":
-        for r in runs.values():
-            r["cancel"].set()
         send({"id": rid, "result": {"ok": True}})
         return False
     fn = METHODS.get(method)
@@ -415,9 +437,16 @@ def main() -> int:
     for line in sys.stdin:
         if line.strip() and not handle(line):
             break
-    for r in runs.values():
+    # Like the real 1.3.0 server: cancel the active runs and wait for every run.finished (remote
+    # settle included) before exiting with 0.
+    with state_lock:
+        active = list(runs.values())
+    for r in active:
         r["cancel"].set()
-    time.sleep(min(0.5, STEP * 2))  # let cancelled runs emit run.finished
+    for r in active:
+        if r["thread"] is not None:
+            r["thread"].join(timeout=600)
+    record({"exit": True})
     return 0
 
 
