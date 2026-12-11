@@ -190,7 +190,7 @@ def test_run_log_masks_secrets(tmp_path, monkeypatch):
 def test_run_archive_log_stage_start_latest_frame_and_runs_list(serve, tmp_path):  # noqa: F811
     s = serve(pythonpath=_noise_plugin(tmp_path))
     hello = s.call("hello")["result"]
-    assert set(CAPABILITIES_1_2) <= set(hello["capabilities"]) and hello["protocol"] == "1.2.0"
+    assert set(CAPABILITIES_1_2) <= set(hello["capabilities"]) and hello["protocol"] >= "1.2.0"
     start = s.call("run.start", {**FAST_RUN, "archive": True})["result"]
     rid = start["run_id"]
     assert Path(start["log"]) == s.workdir / "serve" / f"{rid}.log"
@@ -246,14 +246,16 @@ def test_run_archive_log_stage_start_latest_frame_and_runs_list(serve, tmp_path)
 
 def test_run_archive_refuses_a_run_without_outputs(serve):  # noqa: F811
     s = serve()
-    est = s.call("run.start", {**PAID_RUN, "approval": {"approved_total_eur": 0.0}})["error"]["data"]["estimate"]
-    start = s.call("run.start", {**PAID_RUN, "approval": {"approved_total_eur": est["total_eur"]}})["result"]
+    # a free run that blocks in its child (cinematic needs an approved brief; a paid run without RunPod
+    # configuration no longer gets that far in 1.3.0: it is refused with not_configured)
+    start = s.call("run.start", {**FAST_RUN, "quality": "cinematic"})["result"]
+    assert start["paid"] is False
     fin = s.wait_event(lambda e: e["event"] == "run.finished" and e["data"]["run_id"] == start["run_id"])["data"]
     assert fin["outcome"] == "blocked" and fin["remote"] is None  # no key: nothing remote touched
     err = s.call("run.archive", {"run_id": start["run_id"]})["error"]
     assert err["code"] == "not_archivable"
     (row,) = s.call("runs.list", {})["result"]["runs"]
-    assert row["state"] == "blocked" and row["backend"] == "runpod" and row["cost_eur"] == 0.0
+    assert row["state"] == "blocked" and row["backend"] == "blender" and row["cost_eur"] == 0.0
     assert s.close() == 0
 
 
@@ -296,8 +298,11 @@ def _paid_run(wd: Path) -> tuple[Store, Path]:
         {"id": "j1", "endpoint": "ep", "status": "submitted", "billed_ms": None, "cost_eur": None}]}
     led.save()
     aud = JobLedger(wd / "cache" / "audio")
+    # 1.3.0 (ledger.owner): the shared audio ledger records the run owning each job; only owned jobs are
+    # cancelled and settled by a run's cancel (test_serve_1_3.py covers foreign and unowned jobs)
     aud.chunks["music-k"] = {"task": "music", "status": "pending", "outputs": {}, "meta": {}, "jobs": [
-        {"id": "a1", "endpoint": "aud", "status": "submitted", "billed_ms": None, "cost_eur": None}]}
+        {"id": "a1", "endpoint": "aud", "status": "submitted", "billed_ms": None, "cost_eur": None,
+         "run_id": "run1", "owner": "run1"}]}
     aud.save()
     return store, out
 

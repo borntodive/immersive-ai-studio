@@ -25,17 +25,23 @@ from ..render.quality import PROFILES
 # component, approved amount enforced as a per-run cap in the engine
 # 1.2.0 (compatible addition): runs.list, run.archive (+ run.start archive), run.stage "started",
 # per-run log file, latest_frame of render jobs, remote cancel of paid RunPod jobs
-PROTOCOL_VERSION = "1.2.0"
+# 1.3.0 (compatible addition): audio destination per run (run.start / estimate "audio"), owner of the
+# jobs in the shared audio ledger (remote cancel touches only its own run's jobs), runpod.status,
+# early refusal of a paid run.start (not_configured, brief_not_approved)
+PROTOCOL_VERSION = "1.3.0"
 # announced in hello.capabilities, one per 1.2.0 addition
 CAPABILITIES_1_2 = ["runs.list", "run.archive", "run.stage.started", "run.log", "run.job.latest_frame",
                     "run.cancel.remote"]
+# announced in hello.capabilities, one per 1.3.0 addition
+CAPABILITIES_1_3 = ["run.audio", "ledger.owner", "runpod.status", "run.blocked.early"]
 
 METHODS = ["hello", "plugins.list", "brief.validate", "estimate", "run.start", "run.status", "run.cancel",
-           "run.outputs", "spend.month", "shutdown", "runs.list", "run.archive"]
+           "run.outputs", "spend.month", "shutdown", "runs.list", "run.archive", "runpod.status"]
 EVENTS = ["server.ready", "run.stage", "run.job", "run.finished"]
 ERROR_CODES = ["parse_error", "invalid_request", "method_not_found", "invalid_params", "internal_error",
                "brief_invalid", "plugin_error", "approval_required", "approval_exceeded", "over_budget",
-               "billing_unavailable", "run_active", "run_not_found", "not_archivable"]
+               "billing_unavailable", "run_active", "run_not_found", "not_archivable", "not_configured",
+               "brief_not_approved"]
 RUN_OUTCOMES = ["passed", "failed", "blocked", "cancelled", "error"]
 # interrupted (1.2.0): the store says running but no live process of this server owns the run
 RUN_STATES = ["running", "cancelling", *RUN_OUTCOMES, "interrupted", "unknown"]
@@ -80,6 +86,11 @@ def _run_options() -> dict[str, Any]:
         "aa": {**_INT, "minimum": 1},
         "plugins": {"type": "array", "items": _STR},
         "monthly_cap": {**_NUM, "minimum": 0},
+        "audio": {"enum": ["local", "runpod"],
+                  "description": "1.3.0: where voices and music are made. local: free engines only, a paid "
+                                 "remote audio engine is never chosen even when configured; runpod: the "
+                                 "RunPod audio endpoint (paid, needs approval); omitted: as 1.2.0 (RunPod "
+                                 "whenever key and audio endpoint are set). Not part of the run id"},
     }
 
 
@@ -159,7 +170,26 @@ def _defs() -> dict[str, Any]:
         "runs.list": _obj({"production_id": _STR, "workdir": _STR, "limit": {**_INT, "minimum": 1}}),
         "run.archive": _obj({**run_ref, "dest": {**_STR, "description": "archive root (default "
                                                                         "<workdir>/exports)"}}, ["run_id"]),
+        "runpod.status": _obj({}),
     }
+    _NINT = {"type": ["integer", "null"]}
+    endpoint_status = _obj({
+        "configured": {**_BOOL, "description": "RUNPOD_API_KEY and the endpoint id are both set"},
+        "endpoint": {**_NSTR, "description": "endpoint id from the environment (not a secret)"},
+        "health": _obj({
+            "status": {"enum": ["ok", "error", "not_configured"]},
+            "workers": {"anyOf": [_obj({"idle": _NINT, "running": _NINT, "throttled": _NINT},
+                                       ["idle", "running", "throttled"]), {"type": "null"}]},
+            "jobs": {"anyOf": [_obj({"in_queue": _NINT, "in_progress": _NINT}, ["in_queue", "in_progress"]),
+                               {"type": "null"}]},
+            "error": {**_NSTR, "description": "why the free GET /health failed (secrets masked)"}},
+            ["status", "workers", "jobs", "error"]),
+        "image": {**_NSTR, "description": "image of the endpoint's template (null: unknown)"},
+        "fresh": {"type": ["boolean", "null"],
+                  "description": "image tag commit contains the last commit touching the worker code; "
+                                 "null when it cannot be computed (never true by default)"},
+        "fresh_detail": {**_NSTR, "description": "how fresh was computed, or why it could not be"}},
+        ["configured", "endpoint", "health", "image", "fresh", "fresh_detail"])
     component = _obj({"provider": _NSTR, "backend": _STR, "paid": _BOOL, "eur": {**_NUM, "minimum": 0},
                       "gpu_seconds": _NUM, "calibrated": _BOOL},
                      ["paid", "eur"], extra=True)
@@ -215,6 +245,8 @@ def _defs() -> dict[str, Any]:
         "runs.list": _obj({"runs": {"type": "array", "items": run_summary}}, ["runs"]),
         "run.archive": _obj({"run_id": _STR, "path": {**_STR, "description": "new version folder"}},
                             ["run_id", "path"]),
+        "runpod.status": _obj({"key": {**_BOOL, "description": "RUNPOD_API_KEY is set (its value is never sent)"},
+                               "render": endpoint_status, "audio": endpoint_status}, ["key", "render", "audio"]),
     }
     events = {
         "server.ready": _obj({"protocol": _STR, "engine": _STR, "pid": _INT}, ["protocol", "engine", "pid"]),

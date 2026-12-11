@@ -108,6 +108,18 @@ class RunPodAdmin:
             raise RunPodAdminError(f"no template named {name!r}; run `ias runpod deploy` first")
         return found.get("imageName") or found.get("image") or ""
 
+    def endpoint_image(self, endpoint_id: str) -> str:
+        """Image reference run by the template of the endpoint with id ``endpoint_id`` (read-only, free)."""
+        ep = next((x for x in _items(self._call("GET", "/serverless"), "endpoints") if x.get("id") == endpoint_id),
+                  None)
+        if ep is None:
+            raise RunPodAdminError(f"no serverless endpoint with id {endpoint_id!r} in this account")
+        tid = ep.get("templateId") or (ep.get("template") or {}).get("id")
+        tpl = next((x for x in _items(self._call("GET", "/templates"), "templates") if x.get("id") == tid), None)
+        if tpl is None:
+            raise RunPodAdminError(f"template {tid!r} of endpoint {endpoint_id!r} not found")
+        return tpl.get("imageName") or tpl.get("image") or ""
+
     def inventory(self) -> dict:
         """Names and ids of the account's endpoints and templates (no secrets)."""
         return {"endpoints": [{"id": x.get("id"), "name": x.get("name")}

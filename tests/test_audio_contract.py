@@ -64,9 +64,11 @@ def test_client_and_worker_agree_on_contract_1(tmp_path):
     kinds = [e[0] for e in srv.log]
     assert kinds.count("design") == 1 and kinds.count("prompt") == 1 and kinds.count("music") == 1
     assert kinds.count("line") == len(srv.inputs[1]["lines"]) == 4
-    for wav in (res.run_dir / "audio" / "voice").glob("*.wav"):
+    voice_wavs = list((res.run_dir / "audio" / "voice-runpod.qwen3_tts").glob("*.wav"))
+    assert len(voice_wavs) == 4
+    for wav in voice_wavs:
         assert _rate(wav) == (48000, 2)
-    assert _rate(next((res.run_dir / "audio" / "music").glob("music-*.wav"))) == (48000, 2)
+    assert _rate(next((res.run_dir / "audio" / "music-runpod.ace_step_music").glob("music-*.wav"))) == (48000, 2)
     assert _audio_committed(pipe, res.run_id) > 0
     assert len(pipe.store.billed(res.run_id)) == 3
     # secrets never reach the disk: not in the job ledgers, the cache, the store or the manifest

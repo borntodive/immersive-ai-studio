@@ -18,6 +18,14 @@ after a grace period), then:
     worker picks them up: free backends: rows deleted (a re-run re-enqueues them); paid
     backends: rows marked ``failed`` and never re-queued (a remote job must never be paid twice);
   * marks the stages it left ``running`` as ``interrupted``.
+A cancel that arrives after the pipeline finished (the child already wrote a ``passed`` or
+``failed`` result, e.g. while archiving) changes nothing: the run keeps its outcome and the store
+its status, and nothing remote is touched.
+
+Closing (``shutdown``) cancels every active run and waits long enough for the slowest remote
+cancel: every remote cancel gets a common deadline (kill grace + log join + ``remote_budget_s``);
+a job whose worst-case cancel no longer fits is left ``submitted`` for the next run to re-attach,
+and the settlement of what was cancelled (local, bounded by the store's busy timeout) is waited for.
 A stage row still ``running`` that no live process of this server owns (crash, kill) is
 reported as ``interrupted`` when read; a run the store still calls ``running`` likewise.
 """
@@ -48,6 +56,11 @@ Emit = Callable[[str, dict[str, Any]], None]
 # a PNG modified less than this long ago may still be being written (Blender writes in place)
 FRAME_SETTLE_S = 2.0
 TEE_JOIN_S = 3.0
+# close: time for the remote cancels of the runs being shut down (3 jobs at their worst case), then
+# for their settlement (the store waits up to 30 s for another writer)
+REMOTE_CANCEL_BUDGET_S = 66.0
+SETTLE_GRACE_S = 35.0
+WORK_DONE = ("passed", "failed")  # the pipeline finished: a late cancel cannot change the outcome
 DEFAULT_LIST_LIMIT: int | None = None  # no limit unless the client sends one (spend sums need every run)
 _STAMP = re.compile(r"^(\d{8}-\d{6})(?:-\d+)?$")
 
@@ -65,6 +78,7 @@ class RunHandle:
     state: str = "running"
     finished: dict[str, Any] | None = None  # run.finished event data
     cancel_requested: bool = False
+    remote_deadline: float | None = None  # time.monotonic() limit of the remote cancel (server closing)
     seen_stages: dict[str, float] = field(default_factory=dict)
     started_seen: set[tuple[str, float]] = field(default_factory=set)
     seen_jobs: dict[str, tuple] = field(default_factory=dict)
@@ -179,14 +193,30 @@ def _tee(pipe, path: Path, mask: list[str]) -> None:
 
 class RunManager:
     def __init__(self, emit: Emit, poll_s: float = 0.3, kill_grace_s: float = 5.0,
-                 remote_http=None, remote_prices: dict[str, float] | None = None):
-        self.emit = emit
+                 remote_http=None, remote_prices: dict[str, float] | None = None,
+                 remote_budget_s: float = REMOTE_CANCEL_BUDGET_S, settle_grace_s: float = SETTLE_GRACE_S,
+                 remote_job_worst_s: float | None = None):
+        self._sink = emit
         self.poll_s = poll_s
         self.kill_grace_s = kill_grace_s
+        self.remote_budget_s = remote_budget_s
+        self.settle_grace_s = settle_grace_s
+        self.remote_job_worst_s = remote_job_worst_s  # None: serve.remote.JOB_WORST_S
         self.remote_http = remote_http  # injectable RunPod transport (tests); default: short-timeout urllib
         self.remote_prices = remote_prices
         self.runs: dict[str, RunHandle] = {}
         self._lock = threading.Lock()
+
+    def emit(self, name: str, data: dict[str, Any]) -> None:
+        """Events are best effort: a sink that fails (the app went away, a broken pipe) never stops the
+        supervision of a run, its remote cancel or its settlement."""
+        try:
+            self._sink(name, data)
+        except Exception as exc:
+            try:
+                log.warning("event %s not delivered: %s: %s", name, type(exc).__name__, exc)
+            except Exception:
+                pass
 
     # ------------------------------------------------------------------ queries
     def get(self, run_id: str) -> RunHandle | None:
@@ -257,13 +287,22 @@ class RunManager:
         except (ProcessLookupError, PermissionError):
             pass
 
-    def shutdown(self, timeout_s: float = 15.0) -> None:
+    def shutdown(self) -> None:
+        """Cancel every active run and wait for their terminal event, remote cancels included.
+
+        The wait covers the remote cancel deadline plus the settlement grace. If it still expires
+        (e.g. a store locked by another process) the process may exit: jobs not cancelled yet are still
+        ``submitted`` and the settlement order of ``serve.remote`` never leaves one half settled.
+        """
         with self._lock:
             handles = [h for h in self.runs.values() if h.active]
+        deadline = time.monotonic() + self.kill_grace_s + TEE_JOIN_S + self.remote_budget_s
         for h in handles:
+            h.remote_deadline = deadline
             self.cancel(h)
+        until = deadline + self.settle_grace_s
         for h in handles:
-            h.done.wait(timeout_s)
+            h.done.wait(max(0.0, until - time.monotonic()))
 
     # ------------------------------------------------------------------ monitor
     def _monitor(self, h: RunHandle) -> None:
@@ -341,8 +380,15 @@ class RunManager:
 
     def _finish(self, h: RunHandle, store: Store) -> dict[str, Any]:
         rc = h.proc.returncode
-        # a run that completed on its own just before the cancel arrived keeps its real outcome
-        if h.cancel_requested and (rc is None or rc < 0 or not h.result_path.exists()):
+        try:
+            res = json.loads(h.result_path.read_text())
+            res = res if isinstance(res, dict) else None
+        except (OSError, ValueError):
+            res = None
+        # a run that completed on its own just before the cancel arrived keeps its real outcome; so does
+        # one whose pipeline had finished (result written before archiving) when the cancel stopped it
+        work_done = res is not None and res.get("outcome") in WORK_DONE
+        if h.cancel_requested and not work_done and (rc is None or rc < 0 or res is None):
             self._signal(h, signal.SIGKILL)  # stragglers in the group (ffmpeg, Blender) if any
             remote = self._cancel_remote(h, store)
             self._cleanup_jobs(h, store, remote)
@@ -351,9 +397,7 @@ class RunManager:
                            "WHERE run_id=? AND status='running'", (time.time(), "cancelled", h.run_id))
             store.set_run_status(h.run_id, "cancelled")
             return _finished(h.run_id, "cancelled", message="cancelled by the client", exit_code=rc, remote=remote)
-        try:
-            res = json.loads(h.result_path.read_text())
-        except (FileNotFoundError, json.JSONDecodeError):
+        if res is None:
             return _finished(h.run_id, "error", message=f"run process exited with code {rc} without a result",
                              exit_code=rc)
         msg = res.get("message")
@@ -372,8 +416,10 @@ class RunManager:
         from .remote import cancel_remote_jobs
         try:
             paid = {bid for bid, b in backends().items() if getattr(b, "paid", False)}
+            kw = {} if self.remote_job_worst_s is None else {"job_worst_s": self.remote_job_worst_s}
             return cancel_remote_jobs(store, h.workdir, h.run_id, api_key=key, http=self.remote_http,
-                                      paid_backends=paid, prices=self.remote_prices)
+                                      paid_backends=paid, prices=self.remote_prices,
+                                      deadline=getattr(h, "remote_deadline", None), **kw)
         except Exception as exc:  # best effort: a cancel never fails because of the remote side
             log.exception("remote cancel of %s failed", h.run_id)
             return {"cancelled": [], "not_cancelled": [{"kind": "remote", "remote_id": None,
