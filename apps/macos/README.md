@@ -119,8 +119,7 @@ un motore senza `run.audio`; `IAS_STUB_STEP_S` regola la velocità; `IAS_STUB_SE
 saldo remoto di un run a pagamento annullato (come il motore vero, alla chiusura aspetta ogni
 `run.finished` prima di uscire). `StubSchemaTests` controlla ogni risposta ed evento del motore finto,
 scenario per scenario, contro `schemas/serve-1.3.0.schema.json` del motore (con
-`Tests/Support/validate_stub.py` e l'interprete accanto a `IAS_ENGINE`): finché il ramo del motore
-(T6a) non è su main lo legge da `origin/mac-app/t6a-engine` con git; se non lo trova il test fallisce.
+`Tests/Support/validate_stub.py` e l'interprete accanto a `IAS_ENGINE`); se lo schema manca il test fallisce.
 
 **Uscita con un run a pagamento.** L'app annulla il run e mostra «Chiusura in corso: sto fermando il
 job remoto…» finché arriva il suo `run.finished` (annullamento e saldo remoti fatti dal motore), al

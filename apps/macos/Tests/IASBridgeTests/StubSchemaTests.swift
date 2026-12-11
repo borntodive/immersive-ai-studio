@@ -7,14 +7,10 @@ import Testing
 // by Tests/Support/validate_stub.py (with `jsonschema`, a dependency of the engine, so it runs with
 // the interpreter next to IAS_ENGINE).
 //
-// The schema is not copied into the app. It is read from <repo>/schemas/serve-1.3.0.schema.json.
-// Until the engine branch (T6a) is merged into main that file is not on this branch, so the test
-// falls back to the copy on the engine branch through git (`origin/mac-app/t6a-engine`, then
-// `mac-app/t6a-engine`; CI checks out the full history for this). Once main has the file the
-// repository copy always wins; when neither exists the test FAILS, it never skips.
+// The schema is not copied into the app: it is read from <repo>/schemas/serve-1.3.0.schema.json. When the
+// file is missing the test FAILS, it never skips.
 
 private let schemaName = "serve-1.3.0.schema.json"
-private let engineBranches = ["origin/mac-app/t6a-engine", "mac-app/t6a-engine"]
 
 private struct SchemaSource {
     var url: URL
@@ -35,19 +31,10 @@ private func runTool(_ executable: String, _ arguments: [String], in directory: 
     return (process.terminationStatus, data)
 }
 
-private func locateSchema(into folder: URL) throws -> SchemaSource? {
+private func locateSchema() -> SchemaSource? {
     let inRepo = repositoryRoot.appendingPathComponent("schemas/\(schemaName)")
-    if FileManager.default.fileExists(atPath: inRepo.path) {
-        return SchemaSource(url: inRepo, origin: "schemas/\(schemaName)")
-    }
-    for ref in engineBranches {
-        let (status, data) = try runTool("/usr/bin/git", ["show", "\(ref):schemas/\(schemaName)"], in: repositoryRoot)
-        guard status == 0, !data.isEmpty else { continue }
-        let copy = folder.appendingPathComponent(schemaName)
-        try data.write(to: copy)
-        return SchemaSource(url: copy, origin: "git \(ref)")
-    }
-    return nil
+    guard FileManager.default.fileExists(atPath: inRepo.path) else { return nil }
+    return SchemaSource(url: inRepo, origin: "schemas/\(schemaName)")
 }
 
 private struct ValidationReport: Decodable {
@@ -103,10 +90,7 @@ private struct ValidationReport: Decodable {
 
         let folder = try makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let source = try #require(try locateSchema(into: folder), """
-            \(schemaName) is neither in <repo>/schemas nor on \(engineBranches.joined(separator: " / ")): \
-            merge the engine (T6a) first, or fetch its branch
-            """)
+        let source = try #require(locateSchema(), "\(schemaName) is not in <repo>/schemas")
 
         let support = repositoryRoot.appendingPathComponent("apps/macos/Tests/Support")
         let (status, output) = try runTool(python.path, ["-I", support.appendingPathComponent("validate_stub.py").path,
