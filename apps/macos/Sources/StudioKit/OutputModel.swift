@@ -180,6 +180,6 @@ public enum LogTail {
         if start > 0, let newline = text.firstIndex(of: "\n") {
             text = String(text[text.index(after: newline)...])  // drop the cut first line
         }
-        return text
+        return SecretRedactor.redact(text)
     }
 }

@@ -35,10 +35,11 @@ public final class BriefValidator {
     ///   - debounce: wait after the last change before sending the request.
     ///   - delay: how to wait (injectable so tests do not sleep).
     public init(service: @escaping @MainActor () -> (any EngineService)?, debounce: Duration = .milliseconds(300),
-                delay: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
+                delay: (@Sendable (Duration) async throws -> Void)? = nil) {
         self.service = service
         self.debounce = debounce
-        self.delay = delay
+        // Not a default-argument closure: see `RenderCenter.init` (Swift 6.3.3 task allocator abort).
+        self.delay = delay ?? { duration in try await Task.sleep(for: duration) }
     }
 
     /// Schedules a validation of `text`. Returns the task so callers (tests) can await it.

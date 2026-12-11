@@ -40,6 +40,11 @@ enum Format {
         value.formatted(.currency(code: "EUR").locale(Locale(identifier: "it_IT")))
     }
 
+    /// EUR with up to 4 decimals: paid audio and short renders cost fractions of a cent.
+    static func eurPrecise(_ value: Double) -> String {
+        value.formatted(.currency(code: "EUR").precision(.fractionLength(2...4)).locale(Locale(identifier: "it_IT")))
+    }
+
     static func duration(_ seconds: TimeInterval) -> String {
         Duration.seconds(max(0, seconds.rounded())).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated))
     }

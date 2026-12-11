@@ -158,10 +158,11 @@ struct SettingsView: View {
                     Text(L("settings.runActive")).font(.caption).foregroundStyle(.secondary)
                 }
             }
+            RunPodSettingsSection(model: model)
         }
         .formStyle(.grouped)
-        .frame(width: 560)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: 600)
+        .frame(minHeight: 640)
     }
 
     private struct ToolStatus: View {

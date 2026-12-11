@@ -78,22 +78,28 @@ public enum EngineLocator {
 ///   `.closed` (or `.processExited`); create a new client to restart the engine.
 /// - Environment: when `environment` is nil the child gets the app's environment without
 ///   `RUNPOD_API_KEY` and `IAS_RUNPOD_*` (see `EngineLocator.childEnvironment`). An explicit
-///   `environment` is used exactly as given, with no stripping: that is how T6 passes the keys
-///   read from the Keychain. Environment values are never logged.
+///   `environment` is used exactly as given, with no stripping: that is how the app passes the key
+///   read from its secret store (only to an engine announcing `run.audio`). Environment values are
+///   never logged.
 /// - Cancelling a caller's task fails only that call with `CancellationError`; the channel stays
 ///   usable and the late reply, if any, is dropped.
 public actor BridgeClient: RenderService {
     /// Deadline of a request unless the caller's initializer sets another.
     public static let defaultRequestTimeout: Duration = .seconds(60)
-    /// How long `shutdown()` lets the server finish (it may wait up to 15 s for active runs to stop)
-    /// before it sends SIGTERM.
+    /// How long `shutdown()` lets the server finish before it sends SIGTERM when no paid run is in
+    /// flight (the server cancels its free runs and waits for their `run.finished`).
     public static let defaultShutdownGrace: Duration = .seconds(20)
+    /// The same while a paid run started by this client has not sent `run.finished`: a 1.3.0 server
+    /// cancels the remote jobs and settles their cost before exiting (up to about 109 s, docs/SERVE.md
+    /// "Chiusura"). It is never stopped inside that window.
+    public static let defaultPaidShutdownGrace: Duration = .seconds(120)
 
     typealias TransportFactory = @Sendable () throws -> any BridgeTransport
 
     private let makeTransport: TransportFactory
     private let requestTimeout: Duration
     private let shutdownGrace: Duration
+    private let paidShutdownGrace: Duration
     private let exitGrace: Duration
 
     private nonisolated let eventStream: AsyncStream<BridgeEvent>
@@ -122,10 +128,11 @@ public actor BridgeClient: RenderService {
 
     /// `parentEnvironment` is the environment stripped when `environment` is nil (injectable for tests).
     init(command: EngineCommand, workdir: URL, environment: [String: String]?, parentEnvironment: [String: String],
-         requestTimeout: Duration, shutdownGrace: Duration) {
+         requestTimeout: Duration, shutdownGrace: Duration, paidShutdownGrace: Duration = defaultPaidShutdownGrace) {
         let childEnvironment = environment ?? EngineLocator.childEnvironment(from: parentEnvironment)
         let arguments = command.arguments + ["serve", "--workdir", workdir.path]
-        self.init(requestTimeout: requestTimeout, shutdownGrace: shutdownGrace, exitGrace: .seconds(2)) {
+        self.init(requestTimeout: requestTimeout, shutdownGrace: shutdownGrace, paidShutdownGrace: paidShutdownGrace,
+                  exitGrace: .seconds(2)) {
             do {
                 try FileManager.default.createDirectory(at: workdir, withIntermediateDirectories: true)
             } catch {
@@ -137,11 +144,12 @@ public actor BridgeClient: RenderService {
         }
     }
 
-    init(requestTimeout: Duration, shutdownGrace: Duration, exitGrace: Duration,
-         makeTransport: @escaping TransportFactory) {
+    init(requestTimeout: Duration, shutdownGrace: Duration, paidShutdownGrace: Duration = defaultPaidShutdownGrace,
+         exitGrace: Duration, makeTransport: @escaping TransportFactory) {
         self.makeTransport = makeTransport
         self.requestTimeout = requestTimeout
         self.shutdownGrace = shutdownGrace
+        self.paidShutdownGrace = paidShutdownGrace
         self.exitGrace = exitGrace
         (eventStream, eventContinuation) = AsyncStream.makeStream(of: BridgeEvent.self, bufferingPolicy: .unbounded)
     }
@@ -205,13 +213,21 @@ public actor BridgeClient: RenderService {
     }
 
     public func estimate(_ options: RunOptions) async throws -> RunEstimate {
-        try await call("estimate", params: options.estimateParams(), timeout: RunTimeouts.estimate)
+        _ = try await start()
+        return try await call("estimate", params: options.estimateParams(capabilities: capabilities),
+                              timeout: RunTimeouts.estimate)
     }
 
-    public func startRun(_ options: RunOptions) async throws -> RunStartResult {
+    /// `approval` is sent exactly as given and only when given: the free path passes nil.
+    public func startRun(_ options: RunOptions, approval: RunApproval?) async throws -> RunStartResult {
         _ = try await start()
-        return try await call("run.start", params: options.startParams(capabilities: capabilities),
-                              timeout: RunTimeouts.start)
+        let result: RunStartResult = try await call(
+            "run.start", params: options.startParams(capabilities: capabilities, approval: approval),
+            timeout: RunTimeouts.start)
+        if approval != nil || result.paid {
+            await connection?.notePaidRun(result.runID)  // shutdown gives it the paid grace
+        }
+        return result
     }
 
     public func runStatus(_ runID: String) async throws -> RunStatus {
@@ -226,8 +242,15 @@ public actor BridgeClient: RenderService {
         try await call("run.outputs", params: .object(["run_id": .string(runID)]), timeout: RunTimeouts.query)
     }
 
-    public func spendMonth() async throws -> MonthSpend {
-        try await call("spend.month", params: nil, timeout: RunTimeouts.query)
+    public func spendMonth(monthlyCap: Double?) async throws -> MonthSpend {
+        let params: JSONValue? = monthlyCap.map { .object(["monthly_cap": .double($0)]) }
+        return try await call("spend.month", params: params, timeout: RunTimeouts.query)
+    }
+
+    /// `runpod.status` (1.3.0). Free reads with short timeouts on the engine side.
+    public func runpodStatus() async throws -> RunPodStatus {
+        try await require(BridgeCapability.runpodStatus)
+        return try await call("runpod.status", params: .object([:]), timeout: RunTimeouts.query)
     }
 
     public func listRuns(productionID: String?, limit: Int?) async throws -> [RunRecord] {
@@ -249,8 +272,8 @@ public actor BridgeClient: RenderService {
         guard capabilities.contains(capability) else { throw BridgeError.unsupported(capability: capability) }
     }
 
-    /// Asks the server to exit, closes its stdin, waits (up to the shutdown grace), and stops it
-    /// with SIGTERM, then SIGKILL, if it is still alive. Requests still pending fail with
+    /// Asks the server to exit, closes its stdin, waits (up to the shutdown grace, or the paid grace
+    /// while a paid run has not finished), and stops it with SIGTERM, then SIGKILL, if it is still alive. Requests still pending fail with
     /// `.processExited` (the server ended) or `.closed`; every later call throws `.closed`.
     /// Idempotent; safe if the client never started.
     public func shutdown() async {
@@ -319,7 +342,9 @@ public actor BridgeClient: RenderService {
             _ = try? await connection.request(method: "shutdown", params: nil, timeout: min(.seconds(5), shutdownGrace))
         }
         transport.closeInput()
-        if await transport.waitForExit(timeout: shutdownGrace) == nil {
+        let paidInFlight = await connection.hasPaidRunInFlight
+        let grace = paidInFlight ? max(shutdownGrace, paidShutdownGrace) : shutdownGrace
+        if await transport.waitForExit(timeout: grace) == nil {
             transport.terminate()
             if await transport.waitForExit(timeout: .seconds(3)) == nil {
                 transport.kill()

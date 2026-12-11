@@ -170,8 +170,8 @@ worker (~40 min, gratis) prima di un job a pagamento.
 | T4b | Schermata Progetti ed Editor brief (form + YAML affiancati, validazione live via ponte) | completato (PR #31) | no |
 | T5a | Motore, ponte 1.2.0: elenco dei run (`runs.list`), archivio versionato degli export collegato a CLI e ponte, inizio di fase osservabile, log per run, ultimo fotogramma nel progresso, annullamento del job RunPod remoto | completato | no (nessun file di `render/`) |
 | T5b | App: schermate Render (preview e draft locale, progresso, log, annullamento) e Output (player, report QA, crediti, versioni), colonne ultimo render e spesa nei Progetti | completato | no |
-| T6a | Motore, ponte 1.3.0: destinazione audio per run, proprietà dei job nel registro audio, annullamento remoto solo dei propri job, chiusura che non lascia conti a metà, stato RunPod (salute endpoint, immagine, freschezza) | in corso | no (nessun file di `render/` o `workers/`) |
-| T6b | App: chiave nel Keychain, impostazioni RunPod, stima con "Approva e spendi", spesa reale del mese, stato endpoint | in corso | no |
+| T6a | Motore, ponte 1.3.0: destinazione audio per run, proprietà dei job nel registro audio, annullamento remoto solo dei propri job, chiusura che non lascia conti a metà, stato RunPod (salute endpoint, immagine, freschezza) | completato | no (nessun file di `render/` o `workers/`) |
+| T6b | App: chiave nel Keychain, impostazioni RunPod, stima con "Approva e spendi", spesa reale del mese, stato endpoint | in corso (manca solo la prova a schermo) | no |
 | T6c | Calibrazione della stima sui costi reali: solo dopo il primo run a pagamento approvato (oggi non esistono dati) | da fare | no |
 | T7 | Provini voce/musica e rigenerazione della singola battuta | da fare | no |
 | T8 | VR e fulldome: anteprima navigabile; titoli di coda con crediti | da fare | da valutare |
@@ -336,6 +336,32 @@ Altre regole del motore:
 * Compatibilità: con un motore 1.2.0 l'app si comporta come T5.
 
 **Verifica senza spesa.** Motore: trasporti finti. App: test con servizi finti e, a schermo, un motore finto (script che parla il protocollo, passato con `IAS_ENGINE`) che recita approvazione, blocco e annullamento remoto. La prova reale da capo a fondo resta **non verificata** fino al provino approvato da Andrea.
+
+#### T6 – esito (2026-12-10)
+
+Differenze rispetto al progetto:
+- Registro audio: due campi, `run_id` (chi ha inviato il job) e `owner` (chi lo possiede ora, aggiornato al riaggancio).
+- `not_configured` vale per ogni `run.start` a pagamento, anche da un client 1.2.0 (prima: `approval_required`, poi blocco nel processo del run). `audio: runpod` esplicito senza chiave o endpoint è rifiutato, mai ripiego silenzioso.
+- L'app invia `audio` solo se il motore annuncia `run.audio` (un motore 1.2.0 rifiuta parametri sconosciuti; senza quella capacità la chiave non gli viene passata, quindi l'audio è comunque locale).
+- Chiave al motore in due tempi: avvio senza chiave, lettura di `hello`, riavvio con chiave ed endpoint solo se c'è `run.audio`.
+- Il pulsante "Approva e spendi" richiede anche `ledger.owner` e che il totale stia nel residuo del mese.
+- **Bug trovato in verifica e corretto**: voce gratuita e voce pagata scrivevano negli stessi file (`audio/voice/`); dopo gratis → RunPod → gratis il video gratuito conteneva audio pagato. Ora ogni motore audio ha la sua cartella (`audio/voice-<motore>/`, `audio/music-<motore>/`) e le fasi voce, musica e mix riusano un file solo se la sua impronta sha256 coincide. `run_id` e chiavi di fase invariati; il mix dei run esistenti viene rifatto una volta, gratis.
+- Un errore nell'invio di un evento non chiude più un run senza annullamento remoto.
+- Causa del crash della lettura del log (T5) trovata: chiusura come argomento predefinito di `delay` in `RenderCenter.init` e `BriefValidator.init` (Swift 6.3.3). Corretta in entrambi.
+- L'approvazione è legata allo SHA-256 del brief salvato (ricalcolato al clic), alle opzioni e all'avvio del motore.
+
+Verificato: 152 test Swift contro motore 1.2.0 e 1.3.0; suite del motore; percorso dei soldi di T6a riletto dal coordinatore; avvio dell'app con motore finto e chiave finta (due tempi osservati, chiave presente solo nel file segreto della cartella di prova).
+
+**Non verificato**:
+- Nessuna schermata di T6 vista a schermo (foglio di approvazione, Impostazioni RunPod, annullamento a pagamento).
+- Keychain: provato solo il giro aggiungi/leggi/sostituisci/cancella con un servizio di test; la voce vera dell'app mai esercitata.
+- Nulla contro RunPod reale: annullamento remoto, `runpod.status` (forma di `/health` dedotta), proprietà dei job, fatturazione.
+
+Limiti noti:
+- Cambiare audio (gratis ↔ RunPod) cambia la durata delle battute: il render va rifatto. La stima lo prezza per intero, quindi l'approvazione lo copre.
+- Il saldo di job audio già fatturati di un run morto può essere attribuito al run successivo (contato una volta sola).
+- Uscita con run a pagamento: l'app invia l'annullamento e aspetta `run.finished` fino a 120 s (schermata "Chiusura in corso"), poi ferma il motore. Allo scadere esce comunque: il motore, rimasto solo, completa annullamento e saldo anche con i canali chiusi (provato con processo reale e trasporto finto). Il dialogo dice che il job può essere ancora in corso e verrà riagganciato. La schermata di chiusura non è stata vista a schermo.
+- Nessun workflow impone la freschezza dell'immagine audio.
 
 ## 13. App macOS – decisioni
 
