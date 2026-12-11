@@ -23,7 +23,7 @@ from .. import __version__
 from .channel import Channel
 from .redaction import redact
 from .runs import DEFAULT_LIST_LIMIT, RunManager, describe, list_runs, log_path
-from .schema import CAPABILITIES_1_2, EVENTS, METHODS, PROTOCOL_VERSION, build_schema
+from .schema import CAPABILITIES_1_2, CAPABILITIES_1_3, EVENTS, METHODS, PROTOCOL_VERSION, build_schema
 
 log = logging.getLogger("immersive_studio.serve")
 
@@ -40,11 +40,12 @@ class ServeError(Exception):
 
 
 class Server:
-    def __init__(self, channel: Channel, workdir: Path, max_workers: int = 4):
+    def __init__(self, channel: Channel, workdir: Path, max_workers: int = 4, runpod_http=None):
         self.ch = channel
         self.workdir = Path(workdir).resolve()
         self.schema = build_schema()
         self.runs = RunManager(self.event)
+        self.runpod_http = runpod_http  # injectable RunPod transport of runpod.status (tests)
         self.pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="serve")
         self._validators: dict[str, jsonschema.Draft202012Validator] = {}
         self._start_lock = threading.Lock()
@@ -54,7 +55,7 @@ class Server:
             "hello": self.hello, "plugins.list": self.plugins_list, "brief.validate": self.brief_validate,
             "estimate": self.estimate, "run.start": self.run_start, "run.status": self.run_status,
             "run.cancel": self.run_cancel, "run.outputs": self.run_outputs, "spend.month": self.spend_month,
-            "runs.list": self.runs_list, "run.archive": self.run_archive,
+            "runs.list": self.runs_list, "run.archive": self.run_archive, "runpod.status": self.runpod_status,
             "shutdown": lambda p: {"ok": True}}
         assert sorted(self.handlers) == sorted(METHODS)
 
@@ -176,7 +177,7 @@ class Server:
                     external_spent_month_eur=0.0, preview_scale=float(p.get("scale", 1.0)),
                     render_fps=p.get("fps"), supersample=int(p.get("aa", 2)), enabled_plugins=p.get("plugins"),
                     deliveries=p.get("deliveries"), worker_mode="inline", quality=p.get("quality", "preview"),
-                    gpu=p.get("gpu", "local"))
+                    gpu=p.get("gpu", "local"), audio=p.get("audio"))  # audio: not in the run fingerprint
 
     @staticmethod
     def _pipeline(cfg: dict[str, Any]):
@@ -196,7 +197,7 @@ class Server:
         from ..render.base import backends
         from ..providers.runpod_audio import RunPodQwen3TTS
         caps = ["brief.validate.positions", "run.progress", "run.cancel", "approval.paid", "approval.run_cap",
-                "estimate.breakdown", *CAPABILITIES_1_2]
+                "estimate.breakdown", *CAPABILITIES_1_2, *CAPABILITIES_1_3]
         bks = backends()
         if bks["blender"].available():
             caps.append("render.blender.local")
@@ -254,6 +255,7 @@ class Server:
         cfg = self._config(p, workdir)
         pipe = self._pipeline(cfg)
         components = compat.paid_components(pipe, prod)  # voice / music / render: env only, no network
+        self._refuse_early(p, pipe, prod, components)  # 1.3.0: configuration and brief before approval
         paid = bool(components)
         # the run id the child will use, taken BEFORE estimating (estimate times the production in place);
         # allow_paid is part of the fingerprint
@@ -279,6 +281,44 @@ class Server:
                             archive_dir=archive_dir)
         return {"run_id": run_id, "workdir": str(workdir), "run_dir": str(workdir / "runs" / run_id),
                 "state": "running", "paid": paid, "estimate": est, "pid": h.proc.pid, "log": str(log_path(workdir, run_id))}
+
+    @staticmethod
+    def _refuse_early(p: dict, pipe, prod, components: list[str]) -> None:
+        """Refuse a paid run.start before anything is estimated, reserved or started (1.3.0).
+
+        A component is requested as paid when the configuration selects a paid engine for it
+        (``components``), when ``gpu`` selects a paid render backend, or when ``audio: "runpod"`` is
+        asked for and the brief has voices or music: an explicit RunPod audio request never falls
+        back to a free engine silently. ``not_configured`` lists the missing environment variables
+        (names only); ``brief_not_approved`` stops a quality that requires an approved brief.
+        """
+        from ..core.model import ApprovalState
+        from . import compat
+        requested = list(components)
+        if compat.render_is_paid(pipe) and "render" not in requested:
+            requested.append("render")
+        if p.get("audio") == "runpod":
+            if any(sc.narration or sc.dialogue for sc in prod.iter_scenes()) and "voice" not in requested:
+                requested.append("voice")
+            if prod.metadata.get("music") and "music" not in requested:
+                requested.append("music")
+        if not requested:
+            return
+        key = bool(os.environ.get("RUNPOD_API_KEY"))
+        needs = {"render": "IAS_RUNPOD_ENDPOINT", "voice": "IAS_RUNPOD_AUDIO_ENDPOINT",
+                 "music": "IAS_RUNPOD_AUDIO_ENDPOINT"}
+        missing = {c: [v for v, ok in (("RUNPOD_API_KEY", key), (needs[c], bool(os.environ.get(needs[c])))) if not ok]
+                   for c in requested}
+        missing = {c: v for c, v in missing.items() if v}
+        if missing:
+            names = sorted({v for vs in missing.values() for v in vs})
+            raise ServeError("not_configured",
+                             f"RunPod is not configured for {', '.join(sorted(missing))}: set {', '.join(names)}",
+                             {"components": sorted(requested), "missing": missing})
+        if pipe.quality.requires_approval and prod.approval != ApprovalState.APPROVED:
+            raise ServeError("brief_not_approved",
+                             f"{pipe.quality.id} renders require an approved brief: set approval: approved in the "
+                             "brief after review", {"quality": pipe.quality.id, "approval": str(prod.approval.value)})
 
     def _approve_paid(self, p: dict, pipe, prod, cfg: dict, components: list[str]) -> tuple[dict, float, float]:
         """Gate for any paid component (voice, music, render). Refusal without approval is free:
@@ -378,6 +418,10 @@ class Server:
             raise ServeError("not_archivable", f"run {p['run_id']} has no complete outputs to archive: {exc}",
                              {"run_id": p["run_id"]}) from None
         return {"run_id": p["run_id"], "path": str(path)}
+
+    def runpod_status(self, p: dict) -> dict:
+        from .runpod_status import runpod_status
+        return runpod_status(http=self.runpod_http)
 
     def spend_month(self, p: dict) -> dict:
         from ..core.costs import CostGuard, CostPolicy, _month

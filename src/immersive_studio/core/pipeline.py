@@ -89,6 +89,10 @@ class StudioConfig:
     # cumulative paid spend approved for this run id, all attempts included (None: no per-run cap);
     # not part of the run fingerprint
     approved_total_eur: float | None = None
+    # where voices and music are made: "local" never selects a paid remote audio engine (even when one is
+    # configured), "runpod" or None keep the rule above; not part of the run fingerprint (which engine
+    # made a clip is part of each audio stage key)
+    audio: str | None = None
 
 
 @dataclass
@@ -113,9 +117,15 @@ class Pipeline:
                                                           approved_run_eur=config.approved_total_eur))
         self.registry = registry or PluginRegistry(config.enabled_plugins).discover()
         self.hub = hub or ProviderHub(self.costs, config.provider_preferences)
+        if config.audio not in (None, "local", "runpod"):
+            raise ValueError(f"audio must be 'local' or 'runpod', got {config.audio!r}")
         if hub is None:
-            for p in [*default_providers(), *remote_audio_providers()]:
+            remote = [] if config.audio == "local" else remote_audio_providers()
+            for p in [*default_providers(), *remote]:
                 self.hub.register(p)
+        elif config.audio == "local":
+            for pid in REMOTE_AUDIO_IDS:  # never selectable, whatever the environment configures
+                self.hub.unregister(pid)
         for p in self.hub.all():  # content-addressed cache of paid audio, shared by every run of the workdir
             if hasattr(p, "set_cache_dir"):
                 p.set_cache_dir(self.cfg.workdir / "cache" / "audio")
@@ -163,10 +173,34 @@ class Pipeline:
             return all(Path(x).exists() for x in flat)
         return ok
 
+    @staticmethod
+    def _clip_ok(out: Any) -> bool:
+        """A cached audio clip is reusable only while its file still holds what the stage made.
+
+        Entries recorded before the content check (no ``sha256``) are accepted as long as the file
+        exists: re-making a voice clip changes its length, hence the screenplay and every render key.
+        """
+        if not isinstance(out, dict) or not Path(out.get("path", "")).is_file():
+            return False
+        return "sha256" not in out or file_sha256(out["path"]) == out["sha256"]
+
+    @staticmethod
+    def _mix_ok(out: Any) -> bool:
+        """``master.wav``/``ambix.wav`` are rewritten by every mix of the run: reuse a cached mix only
+        when both files still hold that mix (older entries, without digests, are re-mixed once)."""
+        if not isinstance(out, dict) or not isinstance(out.get("sha256"), dict):
+            return False
+        return all(Path(out.get(k, "")).is_file() and file_sha256(out[k]) == out["sha256"].get(k)
+                   for k in ("master", "ambix"))
+
+    @staticmethod
+    def _with_sha(out: dict) -> dict:
+        return {**out, "sha256": file_sha256(out["path"])}
+
     # ------------------------------------------------------------------ run
     def _fingerprint(self, prod: Production, allow_paid: bool | None = None) -> tuple[dict, str]:
         cfg_fp = {k: (str(v) if isinstance(v, Path) else v) for k, v in self.cfg.__dict__.items()
-                  if k not in ("workdir", "worker_mode", "external_spent_month_eur", "approved_total_eur")}
+                  if k not in ("workdir", "worker_mode", "external_spent_month_eur", "approved_total_eur", "audio")}
         if allow_paid is not None:
             cfg_fp["allow_paid"] = allow_paid
         # Remote engines are used only when configured, like optional local ones: which engine made a
@@ -266,7 +300,7 @@ class Pipeline:
             return {"provider": p.id, "paid": False, "eur": 0.0, "lines_total": 0}
         if p.paid and hasattr(p, "estimate_batch"):
             pending = [req for name, inputs, req in jobs.values()
-                       if self._stage_lookup(name, inputs, self._files_exist("path")) is None]
+                       if self._stage_lookup(name, inputs, self._clip_ok) is None]
             est = p.estimate_batch(pending)
             est["lines_total"] = len(jobs)
             est["lines_cached"] = len(jobs) - est["lines_missing"]
@@ -278,7 +312,7 @@ class Pipeline:
         if not prod.metadata.get("music"):
             return {"provider": None, "paid": False, "eur": 0.0}
         p = self.hub.preferred(Capability.MUSIC)
-        req = self._music_request(prod, sum(s.duration_s for s in specs.values()), run_dir / "audio")
+        req = self._music_request(prod, sum(s.duration_s for s in specs.values()), run_dir / "audio", p.id)
         if not p.paid:
             return {"provider": p.id, "paid": False, "eur": 0.0}
         if hasattr(p, "estimate_detail"):
@@ -331,6 +365,9 @@ class Pipeline:
         run_dir = self.cfg.workdir / "runs" / run_id
         run_dir.mkdir(parents=True, exist_ok=True)
         self.store.create_run(run_id, prod.id, cfg_fp)
+        for p in self.hub.all():  # paid remote jobs record which run submitted / re-attached them
+            if hasattr(p, "bind_run"):
+                p.bind_run(run_id)
         ctx = CallContext(run_id, prod.id, prod.budget_eur)
         report = QualityReport(id=f"qa-{run_id}", run_id=run_id)
 
@@ -608,7 +645,9 @@ class Pipeline:
         engine = self.hub.preferred(Capability.TTS).id  # part of the cache key: a new voice engine re-renders
         lang = prod.metadata.get("language", "en")
         voices = prod.metadata.get("voices", {})
-        out_dir = run_dir / "audio" / "voice"
+        # one folder per engine (a sibling of the others, so engines keep their files next to audio/):
+        # switching engine on the same run never overwrites the clips a cached stage of the other points at
+        out_dir = run_dir / "audio" / f"voice-{engine}"
         jobs: dict[str, tuple[str, dict, ProviderRequest]] = {}
 
         def add(clip_id: str, text: str, identity: str) -> None:
@@ -626,28 +665,29 @@ class Pipeline:
 
     def _prefetch_tts(self, ctx: CallContext, jobs: dict[str, tuple[str, dict, ProviderRequest]]) -> None:
         pending = [req for name, inputs, req in jobs.values()
-                   if self._stage_lookup(name, inputs, self._files_exist("path")) is None]
+                   if self._stage_lookup(name, inputs, self._clip_ok) is None]
         self.hub.prefetch(ctx, Capability.TTS, pending)
 
     def _tts(self, run_id, ctx, name: str, inputs: dict, req: ProviderRequest) -> str:
-        return self._stage(run_id, name, inputs, lambda: {"path": str(self.hub.call(ctx, req).outputs[0])},
-                           valid=self._files_exist("path"))["path"]
+        return self._stage(run_id, name, inputs,
+                           lambda: self._with_sha({"path": str(self.hub.call(ctx, req).outputs[0])}),
+                           valid=self._clip_ok)["path"]
 
     def _voice_s(self, run_id, ctx, name: str, inputs: dict, req: ProviderRequest) -> float:
         """Length of a voice clip; while estimating with a paid voice: cached clip or word count, never a call."""
         if self._estimating:
             p = self.hub.preferred(Capability.TTS)
             if p.paid:
-                hit = self._stage_lookup(name, inputs, self._files_exist("path"))
+                hit = self._stage_lookup(name, inputs, self._clip_ok)
                 path = Path(hit["path"]) if hit else getattr(p, "cached_clip", lambda r: None)(req)
                 if path is not None:
                     return probe_wav_s(Path(path))
                 return max(1.0, len(req.prompt.split()) / WORDS_PER_SECOND)
         return probe_wav_s(Path(self._tts(run_id, ctx, name, inputs, req)))
 
-    def _music_request(self, prod: Production, total_s: float, audio_dir: Path) -> ProviderRequest:
+    def _music_request(self, prod: Production, total_s: float, audio_dir: Path, engine: str) -> ProviderRequest:
         music = prod.metadata.get("music") or {}
-        return ProviderRequest(Capability.MUSIC, seed=prod.style.seed, out_dir=audio_dir / "music",
+        return ProviderRequest(Capability.MUSIC, seed=prod.style.seed, out_dir=audio_dir / f"music-{engine}",
                                params={"mood": music.get("mood", "calm"), "duration_s": total_s,
                                        **({"prompt": music["prompt"]} if music.get("prompt") else {})})
 
@@ -680,16 +720,21 @@ class Pipeline:
         for p in self.hub.providers(Capability.TTS):  # voices done: free model memory before the music model
             getattr(p, "release", lambda: None)()
         if music:
-            req = self._music_request(prod, total, audio_dir)
             engine = self.hub.preferred(Capability.MUSIC).id  # part of the cache key: a new engine re-renders
+            req = self._music_request(prod, total, audio_dir, engine)
             out = self._stage(run_id, "music", {"mood": music.get("mood"), "prompt": music.get("prompt"), "d": total,
                                                 "seed": prod.style.seed, "engine": engine},
-                              lambda: {"path": str(self.hub.call(ctx, req).outputs[0])},
-                              valid=self._files_exist("path"))
+                              lambda: self._with_sha({"path": str(self.hub.call(ctx, req).outputs[0])}),
+                              valid=self._clip_ok)
             cues.append({"path": out["path"], "start_s": 0.0, "gain": float(music.get("gain", 0.6)), "role": "music"})
+
+        def do_mix() -> dict:
+            out = mix(cues, total, audio_dir)
+            return {**out, "sha256": {k: file_sha256(out[k]) for k in ("master", "ambix")}}
+        # keyed on the content of every clip: a new voice or score is always mixed into the master
         return self._stage(run_id, "mix", {"cues": cues, "d": total,
                                            "sha": [file_sha256(c["path"]) for c in cues]},
-                           lambda: mix(cues, total, audio_dir), valid=self._files_exist("master", "ambix"))
+                           do_mix, valid=self._mix_ok)
 
     # ------------------------------------------------------------------ render
     def _backend_id(self) -> str:

@@ -181,9 +181,11 @@ def test_paid_voice_and_music_through_the_pipeline(tmp_path):
     assert tts["language"] == "it" and tts["seed"] == 7
     providers = {e["capability"]: e["provider"] for e in res.manifest["providers"] if e["capability"] != "llm"}
     assert providers == {"tts": "runpod.qwen3_tts", "music": "runpod.ace_step_music"}
-    for wav in (res.run_dir / "audio" / "voice").glob("*.wav"):
+    voice_wavs = list((res.run_dir / "audio" / "voice-runpod.qwen3_tts").glob("*.wav"))
+    assert len(voice_wavs) == 4
+    for wav in voice_wavs:
         assert _rate(wav) == (48000, 2)
-    assert _rate(next((res.run_dir / "audio" / "music").glob("music-*.wav"))) == (48000, 2)
+    assert _rate(next((res.run_dir / "audio" / "music-runpod.ace_step_music").glob("music-*.wav"))) == (48000, 2)
     # settled by remote job id: what RunPod billed, nothing reserved, each job once
     assert _audio_committed(pipe, res.run_id) == pytest.approx(srv.billed_eur())
     assert not [r for r in pipe.costs.records(res.run_id) if r["status"] == "reserved"]

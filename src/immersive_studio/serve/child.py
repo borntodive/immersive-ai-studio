@@ -47,6 +47,29 @@ def archive_after_run(passed: bool, run_dir: Path, dest: str | Path) -> dict[str
         return {"archive": None, "archive_error": f"{type(exc).__name__}: {exc}"}
 
 
+class ArchiveCancelled(BaseException):
+    """SIGTERM while archiving (a ``run.cancel`` after the pipeline finished). A BaseException, so it
+    passes through ``archive_after_run``'s error handling and the partial version folder is removed."""
+
+
+def _archive_cancellable(passed: bool, run_dir: Path, dest: str | Path) -> dict[str, Any]:
+    import signal
+    import threading
+
+    def stop(signum, frame):
+        raise ArchiveCancelled()
+    main = threading.current_thread() is threading.main_thread()  # signal handlers: main thread only
+    prev = signal.signal(signal.SIGTERM, stop) if main else None
+    try:
+        return archive_after_run(passed, run_dir, dest)
+    except ArchiveCancelled:
+        return {"archive": None, "archive_error": "cancelled while archiving; the run keeps its outcome "
+                                                  "(archive it again with run.archive)"}
+    finally:
+        if main:
+            signal.signal(signal.SIGTERM, prev)
+
+
 def execute(spec: dict[str, Any]) -> dict[str, Any]:
     from ..core.brief import load_brief
     from ..core.costs import BudgetExceeded, PaidProviderNotAuthorized
@@ -62,7 +85,12 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
                            "costs": res.manifest["costs"], "report": str(res.run_dir / "quality_report.md")},
                    issues=[i.model_dump() for i in res.report.issues if i.severity != "info"])
         if spec.get("archive"):  # outside the pipeline: never part of the config or the run id
-            out["result"].update(archive_after_run(res.report.passed, res.run_dir, spec["archive"]["dest"]))
+            if spec.get("result"):  # the work is done: recorded before archiving, so a late cancel keeps it
+                pending = {**out, "result": {**out["result"], "archive": None,
+                                             "archive_error": "archive not completed (the run process "
+                                                              "stopped while copying)"}}
+                _write(Path(spec["result"]), pending)
+            out["result"].update(_archive_cancellable(res.report.passed, res.run_dir, spec["archive"]["dest"]))
     except PipelineBlocked as exc:
         out.update(outcome="blocked", message=str(exc),
                    issues=[i.model_dump() for i in exc.report.issues] if exc.report else [])

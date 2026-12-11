@@ -1,0 +1,2633 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://immersive-ai-studio/schemas/serve-1.3.0.schema.json",
+  "title": "ias serve JSON-lines protocol",
+  "description": "One JSON object per line. Client lines match $defs/request; server lines match $defs/message. Results: $defs/results/<method>; event data: $defs/events/<event>.",
+  "version": "1.3.0",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/request"
+    },
+    {
+      "$ref": "#/$defs/message"
+    }
+  ],
+  "$defs": {
+    "request": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "method": {
+          "enum": [
+            "hello",
+            "plugins.list",
+            "brief.validate",
+            "estimate",
+            "run.start",
+            "run.status",
+            "run.cancel",
+            "run.outputs",
+            "spend.month",
+            "shutdown",
+            "runs.list",
+            "run.archive",
+            "runpod.status"
+          ]
+        },
+        "params": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "method"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "method": {
+                "const": "hello"
+              }
+            },
+            "required": [
+              "method"
+            ]
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "#/$defs/params/hello"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "method": {
+                "const": "plugins.list"
+              }
+            },
+            "required": [
+              "method"
+            ]
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "#/$defs/params/plugins.list"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "method": {
+                "const": "brief.validate"
+              }
+            },
+            "required": [
+              "method"
+            ]
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "#/$defs/params/brief.validate"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "method": {
+                "const": "estimate"
+              }
+            },
+            "required": [
+              "method"
+            ]
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "#/$defs/params/estimate"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "method": {
+                "const": "run.start"
+              }
+            },
+            "required": [
+              "method"
+            ]
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "#/$defs/params/run.start"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "method": {
+                "const": "run.status"
+              }
+            },
+            "required": [
+              "method"
+            ]
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "#/$defs/params/run.status"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "method": {
+                "const": "run.cancel"
+              }
+            },
+            "required": [
+              "method"
+            ]
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "#/$defs/params/run.cancel"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "method": {
+                "const": "run.outputs"
+              }
+            },
+            "required": [
+              "method"
+            ]
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "#/$defs/params/run.outputs"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "method": {
+                "const": "spend.month"
+              }
+            },
+            "required": [
+              "method"
+            ]
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "#/$defs/params/spend.month"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "method": {
+                "const": "shutdown"
+              }
+            },
+            "required": [
+              "method"
+            ]
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "#/$defs/params/shutdown"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "method": {
+                "const": "runs.list"
+              }
+            },
+            "required": [
+              "method"
+            ]
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "#/$defs/params/runs.list"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "method": {
+                "const": "run.archive"
+              }
+            },
+            "required": [
+              "method"
+            ]
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "#/$defs/params/run.archive"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "method": {
+                "const": "runpod.status"
+              }
+            },
+            "required": [
+              "method"
+            ]
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "#/$defs/params/runpod.status"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "message": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/response"
+        },
+        {
+          "$ref": "#/$defs/error_response"
+        },
+        {
+          "$ref": "#/$defs/event"
+        }
+      ]
+    },
+    "response": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "result": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "result"
+      ]
+    },
+    "error_response": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ]
+        },
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "enum": [
+                "parse_error",
+                "invalid_request",
+                "method_not_found",
+                "invalid_params",
+                "internal_error",
+                "brief_invalid",
+                "plugin_error",
+                "approval_required",
+                "approval_exceeded",
+                "over_budget",
+                "billing_unavailable",
+                "run_active",
+                "run_not_found",
+                "not_archivable",
+                "not_configured",
+                "brief_not_approved"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "data": {}
+          },
+          "additionalProperties": false,
+          "required": [
+            "code",
+            "message"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "error"
+      ]
+    },
+    "event": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "enum": [
+            "server.ready",
+            "run.stage",
+            "run.job",
+            "run.finished"
+          ]
+        },
+        "data": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "event",
+        "data"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "event": {
+                "const": "server.ready"
+              }
+            },
+            "required": [
+              "event"
+            ]
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/events/server.ready"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "event": {
+                "const": "run.stage"
+              }
+            },
+            "required": [
+              "event"
+            ]
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/events/run.stage"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "event": {
+                "const": "run.job"
+              }
+            },
+            "required": [
+              "event"
+            ]
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/events/run.job"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "event": {
+                "const": "run.finished"
+              }
+            },
+            "required": [
+              "event"
+            ]
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/events/run.finished"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "params": {
+      "hello": {
+        "type": "object",
+        "properties": {
+          "client": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "plugins.list": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "brief.validate": {
+        "type": "object",
+        "properties": {
+          "brief": {
+            "type": "string",
+            "description": "path of a YAML brief (relative to the server cwd)"
+          },
+          "brief_text": {
+            "type": "string",
+            "description": "inline YAML brief"
+          },
+          "plugins": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "brief"
+            ]
+          },
+          {
+            "required": [
+              "brief_text"
+            ]
+          }
+        ]
+      },
+      "estimate": {
+        "type": "object",
+        "properties": {
+          "brief": {
+            "type": "string",
+            "description": "path of a YAML brief (relative to the server cwd)"
+          },
+          "brief_text": {
+            "type": "string",
+            "description": "inline YAML brief"
+          },
+          "workdir": {
+            "type": "string",
+            "description": "studio data directory (default: the server --workdir)"
+          },
+          "quality": {
+            "enum": [
+              "cinematic",
+              "draft",
+              "preview"
+            ]
+          },
+          "gpu": {
+            "enum": [
+              "local",
+              "runpod"
+            ]
+          },
+          "deliveries": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "flat_2d",
+                "stereo_3d",
+                "vr180",
+                "vr360",
+                "fulldome",
+                "spatial_video",
+                "interactive"
+              ]
+            },
+            "minItems": 1
+          },
+          "fps": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "scale": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "aa": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "plugins": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "monthly_cap": {
+            "type": "number",
+            "minimum": 0
+          },
+          "audio": {
+            "enum": [
+              "local",
+              "runpod"
+            ],
+            "description": "1.3.0: where voices and music are made. local: free engines only, a paid remote audio engine is never chosen even when configured; runpod: the RunPod audio endpoint (paid, needs approval); omitted: as 1.2.0 (RunPod whenever key and audio endpoint are set). Not part of the run id"
+          }
+        },
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "brief"
+            ]
+          },
+          {
+            "required": [
+              "brief_text"
+            ]
+          }
+        ]
+      },
+      "run.start": {
+        "type": "object",
+        "properties": {
+          "brief": {
+            "type": "string",
+            "description": "path of a YAML brief (relative to the server cwd)"
+          },
+          "brief_text": {
+            "type": "string",
+            "description": "inline YAML brief"
+          },
+          "workdir": {
+            "type": "string",
+            "description": "studio data directory (default: the server --workdir)"
+          },
+          "quality": {
+            "enum": [
+              "cinematic",
+              "draft",
+              "preview"
+            ]
+          },
+          "gpu": {
+            "enum": [
+              "local",
+              "runpod"
+            ]
+          },
+          "deliveries": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "flat_2d",
+                "stereo_3d",
+                "vr180",
+                "vr360",
+                "fulldome",
+                "spatial_video",
+                "interactive"
+              ]
+            },
+            "minItems": 1
+          },
+          "fps": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "scale": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "aa": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "plugins": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "monthly_cap": {
+            "type": "number",
+            "minimum": 0
+          },
+          "audio": {
+            "enum": [
+              "local",
+              "runpod"
+            ],
+            "description": "1.3.0: where voices and music are made. local: free engines only, a paid remote audio engine is never chosen even when configured; runpod: the RunPod audio endpoint (paid, needs approval); omitted: as 1.2.0 (RunPod whenever key and audio endpoint are set). Not part of the run id"
+          },
+          "approval": {
+            "type": "object",
+            "properties": {
+              "approved_total_eur": {
+                "type": "number",
+                "minimum": 0,
+                "description": "estimate total_eur (EUR, new spend of this attempt) the user saw and approved; the engine caps the run at what earlier attempts already spent plus this amount (1 % + 0.01 EUR tolerance)"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "approved_total_eur"
+            ]
+          },
+          "archive": {
+            "type": "boolean",
+            "description": "1.2.0: archive the exports of a run that passed (run.finished.result.archive); not part of the run id"
+          },
+          "archive_dir": {
+            "type": "string",
+            "description": "1.2.0: archive root (default <workdir>/exports)"
+          }
+        },
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "brief"
+            ]
+          },
+          {
+            "required": [
+              "brief_text"
+            ]
+          }
+        ]
+      },
+      "run.status": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "workdir": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run_id"
+        ]
+      },
+      "run.cancel": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "workdir": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run_id"
+        ]
+      },
+      "run.outputs": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "workdir": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run_id"
+        ]
+      },
+      "spend.month": {
+        "type": "object",
+        "properties": {
+          "workdir": {
+            "type": "string"
+          },
+          "monthly_cap": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "shutdown": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "runs.list": {
+        "type": "object",
+        "properties": {
+          "production_id": {
+            "type": "string"
+          },
+          "workdir": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "run.archive": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "workdir": {
+            "type": "string"
+          },
+          "dest": {
+            "type": "string",
+            "description": "archive root (default <workdir>/exports)"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run_id"
+        ]
+      },
+      "runpod.status": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    "results": {
+      "hello": {
+        "type": "object",
+        "properties": {
+          "protocol": {
+            "type": "string"
+          },
+          "engine": {
+            "type": "string"
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "methods": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "hello",
+                "plugins.list",
+                "brief.validate",
+                "estimate",
+                "run.start",
+                "run.status",
+                "run.cancel",
+                "run.outputs",
+                "spend.month",
+                "shutdown",
+                "runs.list",
+                "run.archive",
+                "runpod.status"
+              ]
+            }
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "server.ready",
+                "run.stage",
+                "run.job",
+                "run.finished"
+              ]
+            }
+          },
+          "pid": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "protocol",
+          "engine",
+          "capabilities",
+          "methods",
+          "events",
+          "pid"
+        ]
+      },
+      "plugins.list": {
+        "type": "object",
+        "properties": {
+          "plugins": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "templates": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "generators": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "validators": {
+                  "type": "integer"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "version",
+                "description",
+                "templates",
+                "generators",
+                "validators"
+              ]
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "plugins"
+        ]
+      },
+      "brief.validate": {
+        "type": "object",
+        "properties": {
+          "valid": {
+            "type": "boolean"
+          },
+          "production_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "severity": {
+                  "enum": [
+                    "info",
+                    "warning",
+                    "error"
+                  ]
+                },
+                "code": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string",
+                  "description": "JSON pointer into the brief ('' = whole document)"
+                },
+                "line": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 1
+                },
+                "column": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 1
+                },
+                "origin": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "severity",
+                "code",
+                "message",
+                "path",
+                "line",
+                "column",
+                "origin"
+              ]
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "valid",
+          "production_id",
+          "issues"
+        ]
+      },
+      "estimate": {
+        "type": "object",
+        "properties": {
+          "backend": {
+            "type": "string"
+          },
+          "paid": {
+            "type": "boolean",
+            "description": "true if any component spends money"
+          },
+          "quality": {
+            "type": "string"
+          },
+          "frames": {
+            "type": "integer"
+          },
+          "fps": {
+            "type": "integer"
+          },
+          "deliveries": {
+            "type": "object"
+          },
+          "breakdown": {
+            "type": "object",
+            "properties": {
+              "voice": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "backend": {
+                    "type": "string"
+                  },
+                  "paid": {
+                    "type": "boolean"
+                  },
+                  "eur": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "gpu_seconds": {
+                    "type": "number"
+                  },
+                  "calibrated": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": true,
+                "required": [
+                  "paid",
+                  "eur"
+                ]
+              },
+              "music": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "backend": {
+                    "type": "string"
+                  },
+                  "paid": {
+                    "type": "boolean"
+                  },
+                  "eur": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "gpu_seconds": {
+                    "type": "number"
+                  },
+                  "calibrated": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": true,
+                "required": [
+                  "paid",
+                  "eur"
+                ]
+              },
+              "render": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "backend": {
+                    "type": "string"
+                  },
+                  "paid": {
+                    "type": "boolean"
+                  },
+                  "eur": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "gpu_seconds": {
+                    "type": "number"
+                  },
+                  "calibrated": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": true,
+                "required": [
+                  "paid",
+                  "eur"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "voice",
+              "music",
+              "render"
+            ]
+          },
+          "audio_uncalibrated": {
+            "type": "boolean",
+            "description": "paid audio cost is a model, not yet calibrated on a real paid job"
+          },
+          "total_eur": {
+            "type": "number",
+            "description": "sum of the paid components (voice + music + render)"
+          },
+          "run_spent_eur": {
+            "type": "number",
+            "description": "already settled by earlier attempts of this run"
+          },
+          "month_spent_eur": {
+            "type": "number"
+          },
+          "monthly_cap_eur": {
+            "type": "number"
+          },
+          "production_budget_eur": {
+            "type": "number"
+          },
+          "within_caps": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true,
+        "required": [
+          "backend",
+          "paid",
+          "quality",
+          "frames",
+          "fps",
+          "deliveries",
+          "breakdown",
+          "audio_uncalibrated",
+          "total_eur",
+          "run_spent_eur",
+          "month_spent_eur",
+          "monthly_cap_eur",
+          "within_caps"
+        ]
+      },
+      "run.start": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "workdir": {
+            "type": "string"
+          },
+          "run_dir": {
+            "type": "string"
+          },
+          "state": {
+            "const": "running"
+          },
+          "paid": {
+            "type": "boolean"
+          },
+          "estimate": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "backend": {
+                    "type": "string"
+                  },
+                  "paid": {
+                    "type": "boolean",
+                    "description": "true if any component spends money"
+                  },
+                  "quality": {
+                    "type": "string"
+                  },
+                  "frames": {
+                    "type": "integer"
+                  },
+                  "fps": {
+                    "type": "integer"
+                  },
+                  "deliveries": {
+                    "type": "object"
+                  },
+                  "breakdown": {
+                    "type": "object",
+                    "properties": {
+                      "voice": {
+                        "type": "object",
+                        "properties": {
+                          "provider": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "backend": {
+                            "type": "string"
+                          },
+                          "paid": {
+                            "type": "boolean"
+                          },
+                          "eur": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "gpu_seconds": {
+                            "type": "number"
+                          },
+                          "calibrated": {
+                            "type": "boolean"
+                          }
+                        },
+                        "additionalProperties": true,
+                        "required": [
+                          "paid",
+                          "eur"
+                        ]
+                      },
+                      "music": {
+                        "type": "object",
+                        "properties": {
+                          "provider": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "backend": {
+                            "type": "string"
+                          },
+                          "paid": {
+                            "type": "boolean"
+                          },
+                          "eur": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "gpu_seconds": {
+                            "type": "number"
+                          },
+                          "calibrated": {
+                            "type": "boolean"
+                          }
+                        },
+                        "additionalProperties": true,
+                        "required": [
+                          "paid",
+                          "eur"
+                        ]
+                      },
+                      "render": {
+                        "type": "object",
+                        "properties": {
+                          "provider": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "backend": {
+                            "type": "string"
+                          },
+                          "paid": {
+                            "type": "boolean"
+                          },
+                          "eur": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "gpu_seconds": {
+                            "type": "number"
+                          },
+                          "calibrated": {
+                            "type": "boolean"
+                          }
+                        },
+                        "additionalProperties": true,
+                        "required": [
+                          "paid",
+                          "eur"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "voice",
+                      "music",
+                      "render"
+                    ]
+                  },
+                  "audio_uncalibrated": {
+                    "type": "boolean",
+                    "description": "paid audio cost is a model, not yet calibrated on a real paid job"
+                  },
+                  "total_eur": {
+                    "type": "number",
+                    "description": "sum of the paid components (voice + music + render)"
+                  },
+                  "run_spent_eur": {
+                    "type": "number",
+                    "description": "already settled by earlier attempts of this run"
+                  },
+                  "month_spent_eur": {
+                    "type": "number"
+                  },
+                  "monthly_cap_eur": {
+                    "type": "number"
+                  },
+                  "production_budget_eur": {
+                    "type": "number"
+                  },
+                  "within_caps": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": true,
+                "required": [
+                  "backend",
+                  "paid",
+                  "quality",
+                  "frames",
+                  "fps",
+                  "deliveries",
+                  "breakdown",
+                  "audio_uncalibrated",
+                  "total_eur",
+                  "run_spent_eur",
+                  "month_spent_eur",
+                  "monthly_cap_eur",
+                  "within_caps"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pid": {
+            "type": "integer"
+          },
+          "log": {
+            "type": "string",
+            "description": "1.2.0: text file with the output of the run process"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run_id",
+          "workdir",
+          "run_dir",
+          "state",
+          "paid",
+          "estimate",
+          "pid",
+          "log"
+        ]
+      },
+      "run.status": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "cancelling",
+              "passed",
+              "failed",
+              "blocked",
+              "cancelled",
+              "error",
+              "interrupted",
+              "unknown"
+            ]
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "store_status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "stage": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "description": "done, failed, running (a live run is computing it) or interrupted (its process is gone)"
+                },
+                "started": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "finished": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "stage",
+                "status",
+                "started",
+                "finished",
+                "error"
+              ]
+            }
+          },
+          "jobs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "job_id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "backend": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "attempts": {
+                  "type": "integer"
+                },
+                "frames_done": {
+                  "type": "integer"
+                },
+                "frames_total": {
+                  "type": "integer"
+                },
+                "error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "latest_frame": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "1.2.0: absolute path of the most recent complete PNG of the job (null if none)"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "job_id",
+                "kind",
+                "backend",
+                "status",
+                "attempts",
+                "frames_done",
+                "frames_total",
+                "error",
+                "latest_frame"
+              ]
+            }
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "run_id": {
+                    "type": "string"
+                  },
+                  "passed": {
+                    "type": "boolean"
+                  },
+                  "exports": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "costs": {
+                    "type": "object"
+                  },
+                  "report": {
+                    "type": "string"
+                  },
+                  "archive": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "1.2.0, with run.start archive: version folder of the archived exports (null: not archived)"
+                  },
+                  "archive_error": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "1.2.0: why archiving failed (the run keeps its outcome)"
+                  }
+                },
+                "additionalProperties": true,
+                "required": [
+                  "run_id",
+                  "passed",
+                  "exports",
+                  "costs",
+                  "report"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "log": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "1.2.0: log file of the run (null if none)"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run_id",
+          "state",
+          "active",
+          "store_status",
+          "stages",
+          "jobs",
+          "result",
+          "log"
+        ]
+      },
+      "run.cancel": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "cancelled": {
+            "type": "boolean"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "cancelling",
+              "passed",
+              "failed",
+              "blocked",
+              "cancelled",
+              "error",
+              "interrupted",
+              "unknown"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run_id",
+          "cancelled",
+          "state"
+        ]
+      },
+      "run.outputs": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "run_dir": {
+            "type": "string"
+          },
+          "exists": {
+            "type": "boolean"
+          },
+          "exports": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "report": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "report_json": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "manifest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "credits": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run_id",
+          "run_dir",
+          "exists",
+          "exports",
+          "report",
+          "report_json",
+          "manifest",
+          "credits"
+        ]
+      },
+      "spend.month": {
+        "type": "object",
+        "properties": {
+          "month": {
+            "type": "string"
+          },
+          "ledger_eur": {
+            "type": "number"
+          },
+          "runpod_usd": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "runpod_status": {
+            "enum": [
+              "ok",
+              "no_key",
+              "error"
+            ]
+          },
+          "runpod_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "total_eur": {
+            "type": "number"
+          },
+          "monthly_cap_eur": {
+            "type": "number"
+          },
+          "remaining_eur": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "month",
+          "ledger_eur",
+          "runpod_usd",
+          "runpod_status",
+          "runpod_error",
+          "total_eur",
+          "monthly_cap_eur",
+          "remaining_eur"
+        ]
+      },
+      "shutdown": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "const": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "ok"
+        ]
+      },
+      "runs.list": {
+        "type": "object",
+        "properties": {
+          "runs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "run_id": {
+                  "type": "string"
+                },
+                "production_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "state": {
+                  "enum": [
+                    "running",
+                    "cancelling",
+                    "passed",
+                    "failed",
+                    "blocked",
+                    "cancelled",
+                    "error",
+                    "interrupted",
+                    "unknown"
+                  ]
+                },
+                "started": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "description": "epoch seconds: start of the latest attempt known"
+                },
+                "finished": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "description": "epoch seconds: end of the latest attempt (null while running or when unknown)"
+                },
+                "quality": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "backend": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "deliveries": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "exports": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "format -> absolute path, only files that exist"
+                },
+                "cost_eur": {
+                  "type": "number",
+                  "description": "committed spend of the run (ledger), all attempts"
+                },
+                "archives": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "created": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "description": "epoch seconds"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "path",
+                      "created"
+                    ]
+                  }
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "run_id",
+                "production_id",
+                "state",
+                "started",
+                "finished",
+                "quality",
+                "backend",
+                "deliveries",
+                "exports",
+                "cost_eur",
+                "archives"
+              ]
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "runs"
+        ]
+      },
+      "run.archive": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "new version folder"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run_id",
+          "path"
+        ]
+      },
+      "runpod.status": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "boolean",
+            "description": "RUNPOD_API_KEY is set (its value is never sent)"
+          },
+          "render": {
+            "type": "object",
+            "properties": {
+              "configured": {
+                "type": "boolean",
+                "description": "RUNPOD_API_KEY and the endpoint id are both set"
+              },
+              "endpoint": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "endpoint id from the environment (not a secret)"
+              },
+              "health": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "enum": [
+                      "ok",
+                      "error",
+                      "not_configured"
+                    ]
+                  },
+                  "workers": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "idle": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "running": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "throttled": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "idle",
+                          "running",
+                          "throttled"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "jobs": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "in_queue": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "in_progress": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "in_queue",
+                          "in_progress"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "error": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "why the free GET /health failed (secrets masked)"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "status",
+                  "workers",
+                  "jobs",
+                  "error"
+                ]
+              },
+              "image": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "image of the endpoint's template (null: unknown)"
+              },
+              "fresh": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "image tag commit contains the last commit touching the worker code; null when it cannot be computed (never true by default)"
+              },
+              "fresh_detail": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "how fresh was computed, or why it could not be"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "configured",
+              "endpoint",
+              "health",
+              "image",
+              "fresh",
+              "fresh_detail"
+            ]
+          },
+          "audio": {
+            "type": "object",
+            "properties": {
+              "configured": {
+                "type": "boolean",
+                "description": "RUNPOD_API_KEY and the endpoint id are both set"
+              },
+              "endpoint": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "endpoint id from the environment (not a secret)"
+              },
+              "health": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "enum": [
+                      "ok",
+                      "error",
+                      "not_configured"
+                    ]
+                  },
+                  "workers": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "idle": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "running": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "throttled": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "idle",
+                          "running",
+                          "throttled"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "jobs": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "in_queue": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "in_progress": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "in_queue",
+                          "in_progress"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "error": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "why the free GET /health failed (secrets masked)"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "status",
+                  "workers",
+                  "jobs",
+                  "error"
+                ]
+              },
+              "image": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "image of the endpoint's template (null: unknown)"
+              },
+              "fresh": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "image tag commit contains the last commit touching the worker code; null when it cannot be computed (never true by default)"
+              },
+              "fresh_detail": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "how fresh was computed, or why it could not be"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "configured",
+              "endpoint",
+              "health",
+              "image",
+              "fresh",
+              "fresh_detail"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "render",
+          "audio"
+        ]
+      }
+    },
+    "events": {
+      "server.ready": {
+        "type": "object",
+        "properties": {
+          "protocol": {
+            "type": "string"
+          },
+          "engine": {
+            "type": "string"
+          },
+          "pid": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "protocol",
+          "engine",
+          "pid"
+        ]
+      },
+      "run.stage": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "started",
+              "computed",
+              "cached",
+              "failed"
+            ]
+          },
+          "started": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "finished": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run_id",
+          "stage",
+          "status",
+          "started",
+          "finished",
+          "error"
+        ]
+      },
+      "run.job": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "job_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "backend": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "attempts": {
+            "type": "integer"
+          },
+          "frames_done": {
+            "type": "integer"
+          },
+          "frames_total": {
+            "type": "integer"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "latest_frame": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "1.2.0: absolute path of the most recent complete PNG of the job (null if none)"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run_id",
+          "job_id",
+          "kind",
+          "backend",
+          "status",
+          "attempts",
+          "frames_done",
+          "frames_total",
+          "error",
+          "latest_frame"
+        ]
+      },
+      "run.finished": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "passed",
+              "failed",
+              "blocked",
+              "cancelled",
+              "error"
+            ]
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "run_id": {
+                    "type": "string"
+                  },
+                  "passed": {
+                    "type": "boolean"
+                  },
+                  "exports": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "costs": {
+                    "type": "object"
+                  },
+                  "report": {
+                    "type": "string"
+                  },
+                  "archive": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "1.2.0, with run.start archive: version folder of the archived exports (null: not archived)"
+                  },
+                  "archive_error": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "1.2.0: why archiving failed (the run keeps its outcome)"
+                  }
+                },
+                "additionalProperties": true,
+                "required": [
+                  "run_id",
+                  "passed",
+                  "exports",
+                  "costs",
+                  "report"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "severity": {
+                  "enum": [
+                    "info",
+                    "warning",
+                    "error"
+                  ]
+                },
+                "code": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "origin": {
+                  "type": "string"
+                },
+                "subject": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": true,
+              "required": [
+                "severity",
+                "code",
+                "message"
+              ]
+            }
+          },
+          "exit_code": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "remote": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "cancelled": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string"
+                        },
+                        "remote_id": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "status": {
+                          "type": "string"
+                        },
+                        "billed_ms": {
+                          "type": "integer"
+                        },
+                        "cost_eur": {
+                          "type": "number"
+                        },
+                        "error": {
+                          "type": "string"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "kind",
+                        "remote_id"
+                      ]
+                    }
+                  },
+                  "not_cancelled": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string"
+                        },
+                        "remote_id": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "status": {
+                          "type": "string"
+                        },
+                        "billed_ms": {
+                          "type": "integer"
+                        },
+                        "cost_eur": {
+                          "type": "number"
+                        },
+                        "error": {
+                          "type": "string"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "kind",
+                        "remote_id"
+                      ]
+                    }
+                  },
+                  "settled_eur": {
+                    "type": "number",
+                    "description": "newly committed to the ledger by the cancel"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "cancelled",
+                  "not_cancelled",
+                  "settled_eur"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run_id",
+          "outcome",
+          "result",
+          "message",
+          "issues",
+          "exit_code",
+          "remote"
+        ]
+      }
+    },
+    "brief_issue": {
+      "type": "object",
+      "properties": {
+        "severity": {
+          "enum": [
+            "info",
+            "warning",
+            "error"
+          ]
+        },
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string",
+          "description": "JSON pointer into the brief ('' = whole document)"
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "column": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "origin": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "severity",
+        "code",
+        "message",
+        "path",
+        "line",
+        "column",
+        "origin"
+      ]
+    },
+    "quality_issue": {
+      "type": "object",
+      "properties": {
+        "severity": {
+          "enum": [
+            "info",
+            "warning",
+            "error"
+          ]
+        },
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "origin": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "severity",
+        "code",
+        "message"
+      ]
+    },
+    "run_payload": {
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "type": "string"
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "exports": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "costs": {
+          "type": "object"
+        },
+        "report": {
+          "type": "string"
+        },
+        "archive": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "1.2.0, with run.start archive: version folder of the archived exports (null: not archived)"
+        },
+        "archive_error": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "1.2.0: why archiving failed (the run keeps its outcome)"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "run_id",
+        "passed",
+        "exports",
+        "costs",
+        "report"
+      ]
+    }
+  }
+}

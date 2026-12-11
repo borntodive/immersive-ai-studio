@@ -65,7 +65,7 @@ def test_pipeline_scores_with_ace_step(tmp_path, fake_ace):
     assert len(calls) == 1 and "orchestral" in calls[0]["caption"]  # Saturn brief mood: epic
     total = sum(s.duration_s for s in res.specs.values())
     assert calls[0]["duration_s"] >= total  # generated a little longer than the film...
-    wav = next((res.run_dir / "audio" / "music").glob("music-*.wav"))
+    wav = next((res.run_dir / "audio" / "music-local.ace_step_music").glob("music-*.wav"))
     assert abs(_dur(wav) - total) < 0.05  # ...then trimmed to it
 
 

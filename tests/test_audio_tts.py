@@ -85,7 +85,7 @@ def test_real_kokoro_italian_sample(tmp_path, monkeypatch):
     print("OVERRUNS", overruns)
     if shutil.which("ffmpeg"):
         mp3 = root / "saturn-voice.mp3"
-        voice_only = sorted((res.run_dir / "audio" / "voice").glob("*.wav"))
+        voice_only = sorted((res.run_dir / "audio" / "voice-local.kokoro_tts").glob("*.wav"))
         lst = root / "voice.txt"
         lst.write_text("".join(f"file '{p}'\n" for p in voice_only))
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst),
@@ -162,7 +162,7 @@ def test_real_qwen_italian_sample(tmp_path):
     print("OVERRUNS", [i.message for i in res.report.issues if i.code == "audio.narration_overrun"])
     if shutil.which("ffmpeg"):
         mp3 = root / "saturn-voice-qwen.mp3"
-        voice_only = sorted((res.run_dir / "audio" / "voice").glob("*.wav"))
+        voice_only = sorted((res.run_dir / "audio" / "voice-local.qwen3_tts").glob("*.wav"))
         lst = root / "voice-qwen.txt"
         lst.write_text("".join(f"file '{p}'\n" for p in voice_only))
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst),

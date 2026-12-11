@@ -168,8 +168,24 @@ class _RemoteAudio(RunPodJobClient):
                           price_eur_per_s=self.cost.price_eur_per_s, http=http, poll_s=poll_s,
                           timeout_s=timeout_s, sleep=sleep)
         self.cache_dir = Path(cache_dir) if cache_dir else None
+        self.run_id: str | None = None
 
     # configuration ---------------------------------------------------------------
+    def bind_run(self, run_id: str) -> None:
+        """Run on whose behalf jobs are submitted or re-attached (recorded in the shared ledger).
+
+        A cancelled run stops and settles only the jobs it owns (``serve.remote``): the audio ledger
+        of a workdir is shared by every run, so a job of another (interrupted) run is left for that
+        run or the next one to re-attach to.
+        """
+        self.run_id = run_id
+
+    def _submit_tags(self) -> dict:
+        return {"run_id": self.run_id, "owner": self.run_id} if self.run_id else {}
+
+    def _reattach_tags(self) -> dict:
+        return {"owner": self.run_id} if self.run_id else {}
+
     def available(self) -> bool:
         return bool(self.endpoint and self.api_key)
 

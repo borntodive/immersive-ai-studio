@@ -50,14 +50,18 @@ def archive_exports(run_dir: str | Path, dest_root: str | Path, now: datetime | 
     sources = {fmt: _export_source(run_dir, fmt, exp) for fmt, exp in sorted((manifest.get("exports") or {}).items())}
     stamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).strftime("%Y%m%d-%H%M%S")
     dest = _claim_version_dir(Path(dest_root) / run_id, stamp)
-    for fmt, src in sources.items():
-        target = dest / fmt  # per-format folder: package manifests would collide with the run manifest
-        if src.name == "manifest.json":
-            shutil.copytree(src.parent, target)
-        else:
-            target.mkdir()
-            shutil.copy2(src, target / src.name)
-    for name in EXTRA_FILES:
-        if (run_dir / name).is_file():
-            shutil.copy2(run_dir / name, dest / name)
+    try:
+        for fmt, src in sources.items():
+            target = dest / fmt  # per-format folder: package manifests would collide with the run manifest
+            if src.name == "manifest.json":
+                shutil.copytree(src.parent, target)
+            else:
+                target.mkdir()
+                shutil.copy2(src, target / src.name)
+        for name in EXTRA_FILES:
+            if (run_dir / name).is_file():
+                shutil.copy2(run_dir / name, dest / name)
+    except BaseException:  # failure or interruption (cancel): never leave a half-copied version behind
+        shutil.rmtree(dest, ignore_errors=True)
+        raise
     return dest

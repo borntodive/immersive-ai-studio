@@ -5,7 +5,10 @@ only writer of the job ledgers. A unit is "in flight" when its last remote job i
 in a ledger written by T1/T3:
 
 * render: ``runpod_jobs.json`` in the frame directory of each paid render job of the run;
-* audio: ``<workdir>/cache/audio/runpod_jobs.json`` (one run per workdir at a time in ``ias serve``).
+* audio: ``<workdir>/cache/audio/runpod_jobs.json``, shared by every run of the workdir. Only jobs
+  whose ``owner`` is the cancelled run (it submitted them or re-attached to them) are touched; a job
+  without an owner (written before 1.3.0) or owned by another run is left ``submitted`` for that run
+  or the next one to re-attach to, and its billing is never attributed to the cancelled run.
 
 For each one: ``POST /cancel/{id}``, then ``GET /status/{id}`` (short timeouts, a few tries).
 * terminal failure (``CANCELLED`` and the like): billed time recorded on the ledger entry, which is
@@ -16,6 +19,12 @@ For each one: ``POST /cancel/{id}``, then ``GET /status/{id}`` (short timeouts, 
 Settlement commits every billed remote job of the run's ledgers not yet in ``billed_jobs``
 (``Store.commit_billed``: once per remote id) into the run's open reservation of that provider,
 releasing the reservation when nothing new was billed.
+
+Order: cancel (in memory) -> settle in the store -> save the ledgers. A process that dies between
+the last two steps leaves the job ``submitted`` on disk but already settled by id: the next run
+re-attaches, reads the terminal status and the settlement stays counted once. With a ``deadline``
+(server closing) a job is only cancelled if its worst-case cancel still fits: the others stay
+``submitted`` and are re-attached by the next run. Nothing is ever half settled.
 """
 from __future__ import annotations
 
@@ -32,6 +41,9 @@ from ..core.store import Store
 
 HTTP_TIMEOUT_S = 5.0
 STATUS_TRIES = 3
+STATUS_PAUSE_S = 1.0
+# longest one job's cancel can take: POST /cancel + STATUS_TRIES x GET /status, pauses in between
+JOB_WORST_S = HTTP_TIMEOUT_S * (1 + STATUS_TRIES) + STATUS_PAUSE_S * (STATUS_TRIES - 1)
 RENDER_PROVIDER = "render.runpod"
 AUDIO_PROVIDERS = {"tts": "runpod.qwen3_tts", "voice_design": "runpod.qwen3_tts", "music": "runpod.ace_step_music"}
 
@@ -69,12 +81,27 @@ def _ledgers(store: Store, workdir: Path, run_id: str, paid_backends: set[str]) 
     return out
 
 
+def _owned(kind: str, job: dict, run_id: str) -> bool:
+    """Render ledgers live in the run's own frame dirs; the shared audio ledger says who owns a job."""
+    return kind == "render" or job.get("owner") == run_id
+
+
+def _owned_billed(ledger: JobLedger, key: str, run_id: str) -> list[dict]:
+    """Billed jobs of audio unit ``key`` owned by ``run_id`` (``JobLedger.billed`` item shape)."""
+    return [{"id": f"{j['endpoint']}/{j['id']}", "cost_eur": j["cost_eur"], "billed_ms": j["billed_ms"]}
+            for j in ledger.chunks[key].get("jobs") or []
+            if j.get("billed_ms") is not None and j.get("owner") == run_id]
+
+
 def cancel_remote_jobs(store: Store, workdir: Path, run_id: str, *, api_key: str, http: Http | None = None,
                        paid_backends: set[str] | None = None, prices: dict[str, float] | None = None,
-                       sleep: Callable[[float], None] = time.sleep) -> dict[str, Any] | None:
+                       sleep: Callable[[float], None] = time.sleep, deadline: float | None = None,
+                       job_worst_s: float = JOB_WORST_S) -> dict[str, Any] | None:
     """Cancel and settle the run's in-flight paid jobs; ``None`` when there was nothing remote to do.
 
-    Never raises: every failure ends up in ``not_cancelled``.
+    ``deadline`` (``time.monotonic()`` value): a job whose worst-case cancel (``job_worst_s``) would
+    end after it is not touched and stays ``submitted`` for re-attach. Never raises: every failure
+    ends up in ``not_cancelled``.
     """
     http = http or short_http()
     prices = prices or _prices()
@@ -83,6 +110,7 @@ def cancel_remote_jobs(store: Store, workdir: Path, run_id: str, *, api_key: str
     cancelled: list[dict] = []
     not_cancelled: list[dict] = []
     settle: dict[str, list[dict]] = {}  # cost provider -> billed items of the ledgers read
+    to_save: list[tuple[str, JobLedger]] = []
     for kind, d in _ledgers(store, workdir, run_id, paid_backends):
         try:
             ledger = JobLedger(d)
@@ -92,10 +120,15 @@ def cancel_remote_jobs(store: Store, workdir: Path, run_id: str, *, api_key: str
         dirty = False
         for key, entry in ledger.chunks.items():
             jobs = entry.get("jobs") or []
-            if not jobs or jobs[-1].get("status") != "submitted":
-                continue
+            if not jobs or jobs[-1].get("status") != "submitted" or not _owned(kind, jobs[-1], run_id):
+                continue  # not in flight, or another run's job: that run (or the next) re-attaches
             job = jobs[-1]
             rid = f"{job.get('endpoint')}/{job.get('id')}"
+            if deadline is not None and time.monotonic() + job_worst_s > deadline:
+                not_cancelled.append({"kind": kind, "remote_id": rid,
+                                      "error": "server closing: no time left to cancel it; left submitted, "
+                                               "re-attached by the next run"})
+                continue
             res = _cancel_one(http, headers, job, sleep)
             if "error" in res:
                 not_cancelled.append({"kind": kind, "remote_id": rid, "error": res["error"]})
@@ -111,23 +144,25 @@ def cancel_remote_jobs(store: Store, workdir: Path, run_id: str, *, api_key: str
             cancelled.append({"kind": kind, "remote_id": rid, "status": res["status"],
                               "billed_ms": job["billed_ms"], "cost_eur": job["cost_eur"]})
         if dirty:
-            try:
-                ledger.save()
-            except OSError as exc:
-                not_cancelled.append({"kind": kind, "remote_id": None, "error": f"ledger not saved: {exc}"})
+            to_save.append((kind, ledger))
         if kind == "render":
             settle.setdefault(RENDER_PROVIDER, []).extend(ledger.billed())
         else:
             for key, entry in ledger.chunks.items():
                 prov = AUDIO_PROVIDERS.get(entry.get("task", ""))
-                if prov:
-                    settle.setdefault(prov, []).extend(ledger.billed([key]))
+                if prov:  # never another run's (or an unowned) billed job
+                    settle.setdefault(prov, []).extend(_owned_billed(ledger, key, run_id))
     settled = 0.0
-    for provider, items in settle.items():
+    for provider, items in settle.items():  # settled by remote id BEFORE the ledgers say "failed"
         try:
             settled += _settle(store, run_id, provider, items)
         except Exception as exc:  # the ledgers keep the billing: the next run settles it
             not_cancelled.append({"kind": "settlement", "remote_id": None, "error": f"{provider}: {exc}"})
+    for kind, ledger in to_save:
+        try:
+            ledger.save()
+        except OSError as exc:  # still "submitted" on disk: re-attached, and already settled by id
+            not_cancelled.append({"kind": kind, "remote_id": None, "error": f"ledger not saved: {exc}"})
     if not cancelled and not not_cancelled and settled == 0:
         return None
     return {"cancelled": cancelled, "not_cancelled": not_cancelled, "settled_eur": round(settled, 4)}
@@ -153,7 +188,7 @@ def _cancel_one(http: Http, headers: dict, job: dict, sleep: Callable[[float], N
         if last == "COMPLETED":
             return {"error": "completed before the cancel: the next run re-attaches to its result"}
         if i + 1 < STATUS_TRIES:
-            sleep(1.0)
+            sleep(STATUS_PAUSE_S)
     return {"error": f"cancel sent but the job is still {last}; settled when the next run re-attaches"}
 
 
